@@ -30,15 +30,12 @@ def captureUserIdea(request):
 
 
 def saveUserIdea(request):
-    if request.method != "POST":
-        return redirect(reverse("MMM:home"))
-    if not request.user.is_authenticated:
-        return redirect_to_login(reverse("MMM:saveUserIdea"))
+    blocked = _idea_request_gate(request, "MMM:saveUserIdea")
+    if blocked:
+        return blocked
     title = request.POST.get("idea", "")
     new_title = request.POST.get("title", "").strip()
     page_path = request.POST.get("page", "")
-    if PAGE_PATH.match(page_path) is None or "//" in page_path:
-        return HttpResponseBadRequest("The idea's page is not a path of this site.")
     if not new_title:
         return HttpResponseBadRequest("The idea's heading is empty.")
     if len(new_title.splitlines()) > 1:
@@ -56,6 +53,35 @@ def saveUserIdea(request):
     except ValueError as error:
         return HttpResponseBadRequest(str(error))
     return redirect(_recorded_url(page_path))
+
+
+def removeUserIdea(request):
+    blocked = _idea_request_gate(request, "MMM:removeUserIdea")
+    if blocked:
+        return blocked
+    title = request.POST.get("idea", "")
+    author_name = None if is_admin_account(request.user) else account_display_name(request.user)
+    try:
+        entry = dashboard_data.idea_entry(title, author_name)
+        if author_name is not None and entry["author"] != author_name:
+            return HttpResponseForbidden(
+                "Only the player who wrote this idea and the admin account can remove it."
+            )
+        dashboard_data.remove_idea(title, author_name)
+    except ValueError as error:
+        return HttpResponseBadRequest(str(error))
+    return redirect(request.POST["page"])
+
+
+def _idea_request_gate(request, url_name):
+    if request.method != "POST":
+        return redirect(reverse("MMM:home"))
+    if not request.user.is_authenticated:
+        return redirect_to_login(reverse(url_name))
+    page_path = request.POST.get("page", "")
+    if PAGE_PATH.match(page_path) is None or "//" in page_path:
+        return HttpResponseBadRequest("The idea's page is not a path of this site.")
+    return None
 
 
 def _recorded_url(page_path):

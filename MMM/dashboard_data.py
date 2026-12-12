@@ -62,8 +62,6 @@ PRIORITY_LAST_HUE = 235
 
 RULES_FORMAT_SCRIPT = Path(".opencode/skills/rules-management/scripts/rules_format.py")
 
-ACCEPTED_RULE_STRICTNESS = "1"
-
 ACCEPTED_RULE_SCOPE = "repo wide"
 
 KEBAB_WORD_SEPARATORS = re.compile(r"[^a-z0-9]+")
@@ -319,6 +317,19 @@ def save_idea_text(title, author_name, new_title, prose):
     commit_dashboard_edit(f"Dashboard: edit idea '{new_title}'", [ideas_file])
 
 
+def remove_idea(title, author_name):
+    ideas_file = ideas_path()
+    if not ideas_file.is_file():
+        raise ValueError("roadmap/ideas.md holds no idea with this name.")
+    preamble, sections = _section_parts(ideas_file.read_text())
+    _, own = _idea_section_indices(sections, title, author_name)
+    if not own:
+        raise ValueError("roadmap/ideas.md holds no idea with this name.")
+    del sections[own[0]]
+    ideas_file.write_text(preamble + "".join(sections))
+    commit_dashboard_edit(f"Dashboard: remove idea '{title}'", [ideas_file])
+
+
 def save_candidate_text(relative_path, title, text):
     file_path = _candidate_file_path(relative_path)
     preamble, candidates = _section_parts(file_path.read_text())
@@ -369,7 +380,7 @@ def accept_candidate(relative_path, title):
     rules_format.read_version_log(manifest_text)
     rule_path.write_text(
         rules_format.render_rule_file(
-            ACCEPTED_RULE_STRICTNESS,
+            str(len(candidates) - index),
             ACCEPTED_RULE_SCOPE,
             description,
             [
@@ -423,6 +434,154 @@ def deny_candidate(relative_path, title):
     lessons_path.write_text(lesson)
     commit_dashboard_edit(
         f"Dashboard: deny rule candidate '{title}' in {relative_path}", [file_path, lessons_path]
+    )
+
+
+def accept_candidates(selection_text):
+    return _apply_candidate_selection(selection_text, "accepted", accept_candidate)
+
+
+def deny_candidates(selection_text):
+    return _apply_candidate_selection(selection_text, "denied", deny_candidate)[1]
+
+
+def _apply_candidate_selection(selection_text, decision, resolve):
+    """Returns what `resolve` produced per selected candidate in page order,
+    and for each one it refused the session title and prompt handing it to an agent."""
+    selected = set(_posted_lines(selection_text))
+    files = candidate_files()
+    shown = {
+        candidate["detailKey"] for file in files for candidate in file["candidates"]
+    }
+    if not selected:
+        raise ValueError("Select at least one rule candidate.")
+    if selected - shown:
+        raise ValueError(
+            "The selection names a rule candidate the improving page does not show."
+        )
+    resolved, refused = [], []
+    for file in files:
+        for candidate in file["candidates"]:
+            if candidate["detailKey"] not in selected:
+                continue
+            try:
+                resolved.append(resolve(file["path"], candidate["title"]))
+            except ValueError as problem:
+                refused.append(
+                    {
+                        "title": f"Rule candidate: {candidate['title']}",
+                        "prompt": (
+                            f"The admin chose to have this rule candidate {decision} from"
+                            f" the improving page, which failed: {problem}\n\n"
+                            f"{candidate['prompt']}"
+                        ),
+                    }
+                )
+    return resolved, refused
+
+
+def save_rule_order(order_text):
+    repo = working_repo().resolve()
+    rules_format = scaffolding_tool("mmm_rules_format", RULES_FORMAT_SCRIPT)
+    if rules_format is None:
+        raise ValueError(f"{RULES_FORMAT_SCRIPT} is missing from the working repository")
+    order = _posted_lines(order_text)
+    strictness_by_path = {}
+    for rule_path in sorted((repo / "rules").glob("*.md")):
+        try:
+            strictness_by_path[f"rules/{rule_path.name}"] = rules_format.parse_rule_file(
+                rule_path.read_text()
+            )["strictness"]
+        except ValueError:
+            strictness_by_path[f"rules/{rule_path.name}"] = None
+    orderable = sorted(
+        path for path, strictness in strictness_by_path.items() if strictness is not None
+    )
+    if len(set(order)) != len(order) or sorted(order) != orderable:
+        raise ValueError(
+            "The rule order does not match the rule files in rules/ that follow the"
+            " rule format."
+        )
+    manifest_path = repo / "rules.md"
+    manifest_text = manifest_path.read_text()
+    logged_versions = {}
+    for entry in rules_format.read_version_log(manifest_text):
+        logged = rules_format.parse_version_entry(entry)
+        logged_versions.setdefault(logged["title"], []).append(logged["version"])
+    today = localtime(now()).date()
+    rule_changes = []
+    for position, rule_path in enumerate(order):
+        strictness = len(order) - position
+        if strictness == strictness_by_path[rule_path]:
+            continue
+        title = Path(rule_path).stem
+        versions = logged_versions.get(title)
+        if not versions:
+            raise ValueError(f"rules.md logs no version for {rule_path}; add its entry first.")
+        rule_changes.append((repo / rule_path, strictness_by_path[rule_path], strictness, title, max(versions) + 1))
+    changed_paths = []
+    for rule_path, old_strictness, strictness, title, version in rule_changes:
+        rule_path.write_text(
+            _rule_text_with_strictness(rule_path.read_text(), strictness)
+        )
+        manifest_text = rules_format.append_version_log_entry(
+            manifest_text,
+            rules_format.render_version_entry(
+                today,
+                title,
+                version,
+                f"strictness {old_strictness} to {strictness} after reordering the"
+                " rules on the improving page",
+            ),
+        )
+        changed_paths.append(rule_path)
+    if not changed_paths:
+        return
+    manifest_path.write_text(manifest_text)
+    commit_dashboard_edit(
+        "Dashboard: reorder rules — strictness follows the order",
+        changed_paths + [manifest_path],
+    )
+
+
+def _rule_text_with_strictness(content, strictness):
+    lines = content.splitlines(keepends=True)
+    in_strictness = False
+    for index, line in enumerate(lines):
+        if line.startswith("## "):
+            if in_strictness:
+                break
+            in_strictness = line.strip() == "## Strictness"
+        elif in_strictness and line.strip():
+            lines[index] = f"{strictness}\n"
+            break
+    return "".join(lines)
+
+
+def save_candidate_order(relative_path, order_text):
+    file_path = _candidate_file_path(relative_path)
+    preamble, candidates = _section_parts(file_path.read_text())
+    order = _posted_lines(order_text)
+    body_by_title = {
+        _section_title(section): section.rstrip("\n") for section in candidates
+    }
+    if len(set(order)) != len(order) or sorted(order) != sorted(body_by_title):
+        raise ValueError(
+            "The candidate order does not match the candidates the candidates.md"
+            " currently lists."
+        )
+    blank_lines_after = [
+        len(section) - len(body) for section, body in zip(candidates, body_by_title.values())
+    ]
+    file_path.write_text(
+        preamble
+        + "".join(
+            body_by_title[title] + "\n" * blank_lines
+            for title, blank_lines in zip(order, blank_lines_after)
+        )
+    )
+    commit_dashboard_edit(
+        f"Dashboard: reorder rule candidates in {relative_path}", [file_path]
     )
 
 
@@ -543,10 +702,11 @@ def displayed_files():
             files[detail["descriptionPath"]] = "mindmap"
     for entry in memory_files():
         files[entry["path"]] = "memory"
-    for item in done_items():
-        files[item["descriptionPath"]] = "memory"
+    for goal in _done_goals(done_items()):
+        if goal["descriptionPath"] is not None:
+            files.setdefault(goal["descriptionPath"], "memory")
     for entry in rules_files():
-        files[entry["path"]] = "rules"
+        files[entry["path"]] = "memory"
     for entry in context_files() + agent_definitions():
         files[entry["path"]] = "agents"
     return files
@@ -785,6 +945,7 @@ def candidate_files():
     for file in files:
         for candidate in file["candidates"]:
             candidate["prompt"] = candidate_prompt(file, candidate)
+            candidate["detailKey"] = f"{file['path']}#{candidate['title']}"
     return files
 
 #TODO: shorthen
@@ -805,18 +966,61 @@ def ideas():
     ideas_file = ideas_path()
     if not ideas_file.is_file():
         return []
+    ideas_relative_path = ideas_file.relative_to(working_repo()).as_posix()
     _, sections = _section_parts(ideas_file.read_text())
-    entries = [
-        {
-            "title": _section_title(section),
-            "prose": _idea_parts(section)[1],
-            "body": section.partition("\n")[2],
-        }
-        for section in sections
-    ]
+    entries = []
+    for section in sections:
+        title, prose, context = _idea_parts(section)
+        entries.append(
+            {
+                "title": title,
+                "prose": prose,
+                "context": context,
+                "body": section.partition("\n")[2],
+                "path": ideas_relative_path,
+                "detailKey": f"{ideas_relative_path}#{title}",
+                "sessionTitle": f"Idea: {title}",
+            }
+        )
     for entry in entries:
         entry["prompt"] = idea_prompt(entry)
     return entries
+
+
+def entry_details(memory_files, rules, done_items, candidate_files, ideas):
+    details = {}
+    for entry in memory_files + rules:
+        details[entry["path"]] = {
+            "kind": "file",
+            "name": entry["name"],
+            "path": entry["path"],
+            "content": entry["content"],
+        }
+    for goal in _done_goals(done_items):
+        if goal["descriptionPath"] is not None:
+            details[goal["descriptionPath"]] = {
+                "kind": "file",
+                "name": goal["name"],
+                "path": goal["descriptionPath"],
+                "content": goal["content"],
+            }
+    for file in candidate_files:
+        for candidate in file["candidates"]:
+            details[candidate["detailKey"]] = {
+                "kind": "candidate",
+                "name": candidate["title"],
+                "path": file["path"],
+                "text": f"## {candidate['title']}\n{candidate['body']}",
+            }
+    for idea in ideas:
+        details[idea["detailKey"]] = {
+            "kind": "idea",
+            "name": idea["title"],
+            "path": idea["path"],
+            "prose": idea["prose"],
+            "context": idea["context"],
+        }
+    return details
 
 
 def idea_prompt(idea):
@@ -871,6 +1075,7 @@ def planning_priorities():
 
 def rules_files():
     repo = working_repo()
+    rules_format = scaffolding_tool("mmm_rules_format", RULES_FORMAT_SCRIPT)
     entries = _file_entries(
         [("rules.md", repo / "rules.md")]
         + [(f"rules/{rule.name}", rule) for rule in sorted((repo / "rules").glob("*.md"))],
@@ -881,7 +1086,21 @@ def rules_files():
         entry["planningPriority"] = entry["markable"] and _has_planning_priority(
             entry["content"]
         )
+        entry["strictness"] = None
+        if entry["markable"] and rules_format is not None:
+            try:
+                entry["strictness"] = rules_format.parse_rule_file(entry["content"])["strictness"]
+            except ValueError:
+                pass
+    entries[0:] = entries[:1] + sorted(
+        entries[1:], key=lambda entry: (entry["strictness"] is None, -(entry["strictness"] or 0), entry["name"])
+    )
     return entries
+
+
+def priority_colors(entries):
+    for position, entry in enumerate(entries):
+        entry["color"] = _priority_color(position, len(entries))
 
 
 def context_files():
@@ -1201,16 +1420,26 @@ def _ordered_child_goal_dirs(goal_dir, content):
 
 def _done_subgoal(goal_dir, repo):
     content = _read_description(goal_dir)
+    description_file = goal_dir / "description.txt"
     return {
         "name": goal_dir.name,
         "path": goal_dir.relative_to(repo).as_posix(),
-        "prose": content,
+        "descriptionPath": (
+            description_file.relative_to(repo).as_posix() if description_file.is_file() else None
+        ),
+        "content": content,
         "subgoals": [
             _done_subgoal(child, repo)
             for child in _ordered_child_goal_dirs(goal_dir, content)
         ],
         "memoryFiles": [],
     }
+
+
+def _done_goals(goals):
+    for goal in goals:
+        yield goal
+        yield from _done_goals(goal["subgoals"])
 
 
 def _memory_entry_done_goal(entry_path):
@@ -1279,6 +1508,10 @@ def _goal_entry_line_slots(lines, child_dirs):
 
 def _posted_list(text):
     return [item.strip() for item in text.split(",") if item.strip()]
+
+
+def _posted_lines(text):
+    return [item.strip() for item in text.split("\n") if item.strip()]
 
 
 def _listing_description(goal_dir, repo):

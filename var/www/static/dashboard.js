@@ -194,16 +194,19 @@ const memoryCriticAsk = document.querySelector('.dashboardMemoryCriticAsk');
 
 if (memoryCriticForm !== null && memoryCriticAsk !== null) {
     const selectedMemoryPaths = new Set();
+    const memoryCriticPaths = memoryCriticForm.querySelector('input[name="paths"]');
 
     function syncMemoryCriticAsk() {
         const count = selectedMemoryPaths.size;
-        memoryCriticAsk.disabled = count === 0;
         memoryCriticAsk.textContent = count === 0
-            ? 'Ask the critic about the selected'
-            : `Ask the critic about the selected (${count})`;
+            ? 'Ask the critic about all memory files'
+            : `Ask the critic about the ${count} selected ${count === 1 ? 'file' : 'files'}`;
         memoryCriticAsk.setAttribute('title', count === 0
-            ? 'Select at least one memory file first.'
-            : `Hand the ${count === 1 ? 'file' : 'files'} to the critic agent.`);
+            ? 'Hand every memory file to the critic agent; select files to review only those.'
+            : `Hand only the selected ${count === 1 ? 'file' : 'files'} to the critic agent; clear the selection to review all.`);
+        memoryCriticPaths.value = count === 0
+            ? memoryCriticPaths.dataset.allPaths
+            : Array.from(selectedMemoryPaths).sort().join(',');
     }
 
     for (const select of document.querySelectorAll('.dashboardMemorySelect')) {
@@ -215,18 +218,181 @@ if (memoryCriticForm !== null && memoryCriticAsk !== null) {
             }
             syncMemoryCriticAsk();
         });
+        if (select.checked) {
+            selectedMemoryPaths.add(select.dataset.path);
+        }
     }
 
-    memoryCriticAsk.addEventListener('click', () => {
-        if (selectedMemoryPaths.size === 0) {
+    syncMemoryCriticAsk();
+}
+
+const candidateSelects = Array.from(document.querySelectorAll('.dashboardCandidateSelect'));
+const candidateDecisions = Array.from(
+    document.querySelectorAll('.dashboardCandidateAcceptForm, .dashboardCandidateDenyForm'),
+).map((form) => {
+    const button = form.querySelector('button[type="submit"]');
+    return {
+        form,
+        button,
+        label: button.textContent,
+        blockedTitle: button.getAttribute('title'),
+        readyTitle: form.classList.contains('dashboardCandidateAcceptForm')
+            ? 'Writes each selected candidate as a new rule at the strictness of its position, then removes it from the candidates.'
+            : 'Removes each selected candidate and records each withdrawal as a lesson. The candidates stay in the git history.',
+    };
+});
+
+function syncCandidateDecisions() {
+    const selection = candidateSelects.filter((select) => select.checked);
+    for (const { form, button, label, blockedTitle, readyTitle } of candidateDecisions) {
+        form.querySelector('input[name="selection"]').value = selection.map((select) => select.value).join('\n');
+        button.disabled = selection.length === 0;
+        button.textContent = selection.length === 0 ? label : `${label} (${selection.length})`;
+        button.setAttribute('title', selection.length === 0 ? blockedTitle : readyTitle);
+    }
+}
+
+for (const select of candidateSelects) {
+    select.addEventListener('change', syncCandidateDecisions);
+}
+
+function fillPathBreadcrumbs(breadcrumbs, path) {
+    breadcrumbs.textContent = '';
+    path.split('/').forEach((segment, depth) => {
+        if (depth > 0) {
+            const separator = document.createElement('span');
+            separator.className = 'dashboardBreadcrumbSeparator';
+            separator.textContent = '›';
+            breadcrumbs.appendChild(separator);
+        }
+        const label = document.createElement('span');
+        label.className = 'dashboardBreadcrumb';
+        label.textContent = segment;
+        breadcrumbs.appendChild(label);
+    });
+}
+
+const entryDetailsScript = document.getElementById('dashboardEntryDetails');
+const entryDetails = entryDetailsScript !== null ? JSON.parse(entryDetailsScript.textContent) : {};
+const savedEntryPath = new URLSearchParams(location.search).get('saved') || '';
+
+for (const entryLayout of document.querySelectorAll('.dashboardEntryLayout')) {
+    const entryRows = Array.from(entryLayout.querySelectorAll('.dashboardEntryRow'));
+    const entryPane = entryLayout.querySelector('.dashboardGoalDetail');
+    const entryForms = {
+        file: entryPane.querySelector('.dashboardFileForm'),
+        candidate: entryPane.querySelector('.dashboardCandidateEditForm'),
+        idea: entryPane.querySelector('.dashboardIdeaEditForm'),
+    };
+
+    function openEntry(row) {
+        const detail = entryDetails[row.dataset.entry];
+        for (const other of entryRows) {
+            other.classList.toggle('dashboardEntryPicked', other === row);
+        }
+        entryPane.querySelector('.dashboardGoalDetailPlaceholder').hidden = true;
+        entryPane.querySelector('.dashboardGoalDetailBody').hidden = false;
+        fillPathBreadcrumbs(entryPane.querySelector('.dashboardBreadcrumbs'), detail.path);
+        entryPane.querySelector('.dashboardGoalDetailName').textContent = detail.name;
+        for (const [kind, form] of Object.entries(entryForms)) {
+            if (form !== null) {
+                form.hidden = kind !== detail.kind;
+            }
+        }
+        const form = entryForms[detail.kind];
+        if (detail.kind === 'file') {
+            form.querySelector('input[name="path"]').value = detail.path;
+            form.querySelector('textarea[name="content"]').value = detail.content;
+        } else if (detail.kind === 'candidate') {
+            form.querySelector('input[name="path"]').value = detail.path;
+            form.querySelector('input[name="candidate"]').value = detail.name;
+            form.querySelector('textarea[name="text"]').value = detail.text;
+        } else {
+            form.querySelector('input[name="idea"]').value = detail.name;
+            form.querySelector('input[name="title"]').value = detail.name;
+            form.querySelector('textarea[name="prose"]').value = detail.prose;
+            const ideaContext = form.querySelector('.dashboardIdeaContext');
+            ideaContext.textContent = detail.context;
+            ideaContext.hidden = detail.context === '';
+        }
+    }
+
+    for (const row of entryRows) {
+        row.addEventListener('click', (event) => {
+            if (event.target.closest('form, input, a') === null) {
+                openEntry(row);
+            }
+        });
+        if (row.dataset.entry === savedEntryPath) {
+            openEntry(row);
+        }
+    }
+}
+
+function enableOrdering(list, saveOrder) {
+    const rows = Array.from(list.children);
+    const nodeOf = (row) => row.querySelector('.dashboardOrderNode');
+    let draggedRow = null;
+
+    function reorder(row, clientY) {
+        if (draggedRow === null || draggedRow === row) {
+            return false;
+        }
+        const rowBox = row.getBoundingClientRect();
+        const reference = clientY < rowBox.top + rowBox.height / 2 ? row : row.nextSibling;
+        if (reference !== draggedRow && reference.previousElementSibling !== draggedRow) {
+            list.insertBefore(draggedRow, reference);
+        }
+        return true;
+    }
+
+    function endDrag(row, completed) {
+        if (draggedRow !== row) {
             return;
         }
-        memoryCriticForm.querySelector('input[name="paths"]').value =
-            Array.from(selectedMemoryPaths).sort().join(',');
-        memoryCriticForm.submit();
-    });
+        draggedRow = null;
+        if (completed) {
+            saveOrder(Array.from(list.children));
+        }
+    }
 
-    syncMemoryCriticAsk();
+    for (const row of rows) {
+        const node = nodeOf(row);
+        node.addEventListener('dragstart', (event) => {
+            draggedRow = row;
+            event.dataTransfer.setData('text/plain', row.dataset.orderKey);
+            event.dataTransfer.effectAllowed = 'move';
+        });
+        node.addEventListener('dragover', (event) => {
+            if (reorder(row, event.clientY)) {
+                event.preventDefault();
+                event.dataTransfer.dropEffect = 'move';
+            }
+        });
+        node.addEventListener('dragend', () => endDrag(row, true));
+        enableTouchOrdering(
+            node,
+            () => rows.map(nodeOf),
+            () => {
+                draggedRow = row;
+            },
+            (hovered, clientY) => reorder(hovered.parentNode, clientY),
+            (completed) => endDrag(row, completed),
+        );
+    }
+}
+
+for (const list of document.querySelectorAll('.dashboardOrderList')) {
+    const loadedOrder = Array.from(list.children).map((row) => row.dataset.orderKey);
+    const form = document.querySelector(`.${list.dataset.orderForm}`);
+    enableOrdering(list, (rows) => {
+        const order = rows.map((row) => row.dataset.orderKey);
+        if (order.join('\n') === loadedOrder.join('\n')) {
+            return;
+        }
+        form.querySelector('input[name="order"]').value = order.join('\n');
+        form.submit();
+    });
 }
 
 const mindmap = document.getElementById('dashboardMindmap');

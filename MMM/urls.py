@@ -37,6 +37,8 @@ urlpatterns = [
         name="togglePlanningPriority",
     ),
     path("dashboard/goal-order/", dashboard_views.saveGoalOrder, name="saveGoalOrder"),
+    path("dashboard/rule-order/", dashboard_views.saveRuleOrder, name="saveRuleOrder"),
+    path("dashboard/candidate-order/", dashboard_views.saveCandidateOrder, name="saveCandidateOrder"),
     path("dashboard/delete-goals/", dashboard_views.deleteGoals, name="deleteGoals"),
     path("dashboard/create-goal/", dashboard_views.createGoal, name="createGoal"),
     path("dashboard/file/", dashboard_views.saveFile, name="saveFile"),
@@ -71,6 +73,7 @@ urlpatterns = [
 
     path("idea/", idea_views.captureUserIdea, name="captureUserIdea"),
     path("idea/edit/", idea_views.saveUserIdea, name="saveUserIdea"),
+    path("idea/remove/", idea_views.removeUserIdea, name="removeUserIdea"),
 
     path("player/<int:player_id>/", collection_views.viewPlayer, name="viewPlayer"),
 

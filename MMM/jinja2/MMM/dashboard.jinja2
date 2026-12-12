@@ -21,11 +21,32 @@
 </details>
 {% endmacro %}
 
-{% macro memory_file_details(item, save_url, csrf) %}
-<div class="dashboardItemRow dashboardMemoryRow">
+{% macro entry_label(title, path='', title_class='') %}
+<button type="button" class="dashboardItem dashboardEntryLabel" title="Edit {{ title }}"><span class="dashboardEntryTitle{% if title_class %} {{ title_class }}{% endif %}">{{ title }}</span>{% if path %}<span class="dashboardTreePath">{{ path }}</span>{% endif %}</button>
+{% endmacro %}
+
+{% macro memory_file_row(item) %}
+<div class="dashboardItemRow dashboardMemoryRow dashboardEntryRow" data-entry="{{ item.path }}">
     <input type="checkbox" class="dashboardMemorySelect" data-path="{{ item.path }}" title="Select {{ item.path }} for the critic review">
-    {{ artefact_details(item, save_url, csrf) }}
+    {{ entry_label(item.name, item.path) }}
 </div>
+{% endmacro %}
+
+{% macro description_row(goal) %}
+<div class="dashboardItemRow dashboardEntryRow" data-entry="{{ goal.descriptionPath }}">
+    {{ entry_label('description.txt', goal.descriptionPath) }}
+</div>
+{% endmacro %}
+
+{% macro detail_pane(pane_id, path_label, placeholder) %}
+<aside class="dashboardGoalDetail" id="{{ pane_id }}">
+    <p class="dashboardGoalDetailPlaceholder">{{ placeholder }}</p>
+    <div class="dashboardGoalDetailBody" hidden>
+        <nav class="dashboardBreadcrumbs" aria-label="{{ path_label }}"></nav>
+        <h3 class="dashboardGoalDetailName"></h3>
+        {{ caller() }}
+    </div>
+</aside>
 {% endmacro %}
 
 {% macro artefact_list(items, save_url, csrf) %}
@@ -45,13 +66,31 @@
 </form>
 {% endmacro %}
 
-{% macro rule_list(items, save_url, toggle_url, csrf) %}
-    {% for item in items %}
-    <div class="dashboardItemRow" data-path="{{ item.path }}">
+{% macro order_node(color, rank='') %}
+<div class="dashboardOrderNode" draggable="true" style="--node-color: {{ color }}" title="Drag to reorder by priority — the top item ranks first">{% if rank %}<span class="dashboardOrderRank">{{ rank }}</span>{% endif %}{{ caller() }}</div>
+{% endmacro %}
+
+{% macro rule_list(items, toggle_url, order_url, csrf) %}
+    <form method="post" class="dashboardOrderForm dashboardRuleOrderForm" action="{{ order_url }}">
+        {{ csrf }}
+        <input type="hidden" name="order" value="">
+    </form>
+    <ol class="dashboardOrderList" data-order-form="dashboardRuleOrderForm">
+        {% for item in items if item.strictness is not none %}
+        <li class="dashboardEntryRow" data-entry="{{ item.path }}" data-order-key="{{ item.path }}">
+            {% call order_node(item.color, item.strictness) %}
+            {{ priority_form(item.path, '', item.planningPriority, 'memory', toggle_url, csrf) }}
+            <span class="dashboardEntryLabel">{{ item.name }}</span>
+            {% endcall %}
+        </li>
+        {% endfor %}
+    </ol>
+    {% for item in items if item.strictness is none %}
+    <div class="dashboardItemRow dashboardEntryRow" data-entry="{{ item.path }}">
         {% if item.markable %}
-        {{ priority_form(item.path, '', item.planningPriority, 'rules', toggle_url, csrf) }}
+        {{ priority_form(item.path, '', item.planningPriority, 'memory', toggle_url, csrf) }}
         {% endif %}
-        {{ artefact_details(item, save_url, csrf) }}
+        {{ entry_label(item.name) }}
     </div>
     {% endfor %}
 {% endmacro %}
@@ -100,21 +139,20 @@
 </div>
 {% endmacro %}
 
-{% macro done_subgoal(subgoal, save_url, csrf) %}
+{% macro done_subgoal(subgoal) %}
 <details class="dashboardItem dashboardDoneSubgoal" data-path="{{ subgoal.path }}">
     <summary>{{ subgoal.name }}</summary>
-    <p class="dashboardTreePath">{{ subgoal.path }}</p>
-    <pre class="dashboardItemContent">{{ subgoal.prose }}</pre>
-    {% if subgoal.subgoals or subgoal.memoryFiles %}
     <div class="dashboardDoneChildren">
+        {% if subgoal.descriptionPath %}
+        {{ description_row(subgoal) }}
+        {% endif %}
         {% for child in subgoal.subgoals %}
-        {{ done_subgoal(child, save_url, csrf) }}
+        {{ done_subgoal(child) }}
         {% endfor %}
         {% for file in subgoal.memoryFiles %}
-        {{ memory_file_details(file, save_url, csrf) }}
+        {{ memory_file_row(file) }}
         {% endfor %}
     </div>
-    {% endif %}
 </details>
 {% endmacro %}
 
@@ -533,10 +571,11 @@
         </form>
     </section>
 
+    <script type="application/json" id="dashboardEntryDetails">{{ entryDetailsJson|safe }}</script>
+
     <section class="dashboardSection" id="memory">
         <nav class="dashboardSectionLinks">
             {{ section_link('overview', 'Overview', back=True) }}
-            {{ section_link('rules', 'Rules') }}
             {{ section_link('agents', 'Agents') }}
         </nav>
         <h2>Improving</h2>
@@ -545,139 +584,151 @@
             <span class="dashboardMemoryCriticLabel">Memory ladder</span>
             <form method="post" class="dashboardMemoryCriticForm" action="{{ askCriticUrl }}">
                 {{ csrf_input }}
-                <input type="hidden" name="paths" value="">
-                <button type="button" class="dashboardMemoryCriticAsk" disabled title="Select at least one memory file first.">Ask the critic about the selected</button>
-            </form>
-            <form method="post" class="dashboardMemoryCriticAll" action="{{ askCriticUrl }}">
-                {{ csrf_input }}
-                <input type="hidden" name="paths" value="{{ memoryCriticPaths }}">
-                <button type="submit">Ask the critic about all memory files</button>
+                <input type="hidden" name="paths" value="{{ memoryCriticPaths }}" data-all-paths="{{ memoryCriticPaths }}">
+                <button type="submit" class="dashboardMemoryCriticAsk" title="Hand every memory file to the critic agent; select files to review only those.">Ask the critic about all memory files</button>
             </form>
         </div>
         {% endif %}
-        {% if overviewCandidates %}
-        <h3>Rule candidates</h3>
-        {% for file in candidateFiles if file.candidates %}
-        <div class="dashboardCandidateFile" data-path="{{ file.path }}">
-            <p class="dashboardTreePath">{{ file.path }}</p>
-            <ol class="dashboardCandidateList">
-                {% for candidate in file.candidates %}
-                <li class="dashboardCandidate">
-                    <div class="dashboardCandidateHead">
-                        {{ priority_form(file.path, candidate.title, candidate.planningPriority, 'memory', togglePlanningPriorityUrl, csrf_input) }}
-                        <span class="dashboardCandidateTitle">{{ candidate.title }}</span>
-                    </div>
-                    <pre class="dashboardCandidateBody">{{ candidate.body }}</pre>
-                    <form method="post" class="dashboardCandidateEditForm" action="{{ saveCandidateTextUrl }}">
+        <div class="dashboardMindmapLayout dashboardEntryLayout">
+            <div class="dashboardEntryList">
+                {% if rules %}
+                <h3>Rules</h3>
+                {{ rule_list(rules, togglePlanningPriorityUrl, ruleOrderUrl, csrf_input) }}
+                {% endif %}
+                {% if overviewCandidates %}
+                <h3>Rule candidates</h3>
+                <div class="dashboardCandidateDecisions">
+                    <form method="post" class="dashboardCandidateAcceptForm" action="{{ acceptCandidateUrl }}">
+                        {{ csrf_input }}
+                        <input type="hidden" name="selection" value="">
+                        <button type="submit" disabled title="Select at least one rule candidate to accept as rules.">Accept selected</button>
+                    </form>
+                    <form method="post" class="dashboardCandidateDenyForm" action="{{ denyCandidateUrl }}">
+                        {{ csrf_input }}
+                        <input type="hidden" name="selection" value="">
+                        <button type="submit" disabled title="Select at least one rule candidate to deny.">Deny selected</button>
+                    </form>
+                </div>
+                {% for file in candidateFiles if file.candidates %}
+                <div class="dashboardCandidateFile" data-path="{{ file.path }}">
+                    <p class="dashboardTreePath">{{ file.path }}</p>
+                    <form method="post" class="dashboardOrderForm dashboardCandidateOrderForm" action="{{ candidateOrderUrl }}">
                         {{ csrf_input }}
                         <input type="hidden" name="path" value="{{ file.path }}">
-                        <input type="hidden" name="candidate" value="{{ candidate.title }}">
-                        <textarea name="text">## {{ candidate.title }}
-{{ candidate.body }}</textarea>
-                        <button type="submit">Save candidate text</button>
+                        <input type="hidden" name="order" value="">
                     </form>
-                    <div class="dashboardCandidateActions">
-                        <form method="post" action="{{ acceptCandidateUrl }}">
-                            {{ csrf_input }}
-                            <input type="hidden" name="path" value="{{ file.path }}">
-                            <input type="hidden" name="candidate" value="{{ candidate.title }}">
-                            <button type="submit">Accept as rule</button>
-                        </form>
-                        <form method="post" action="{{ denyCandidateUrl }}">
-                            {{ csrf_input }}
-                            <input type="hidden" name="path" value="{{ file.path }}">
-                            <input type="hidden" name="candidate" value="{{ candidate.title }}">
-                            <button type="submit">Deny</button>
-                        </form>
-                        <form method="post" action="{{ sendPromptUrl }}">
-                            {{ csrf_input }}
-                            <input type="hidden" name="prompt" value="{{ candidate.prompt }}">
-                            <input type="hidden" name="title" value="Rule candidate: {{ candidate.title }}">
-                            <button type="submit">Start prompt</button>
-                        </form>
-                    </div>
-                </li>
+                    <ol class="dashboardCandidateList dashboardOrderList" data-order-form="dashboardCandidateOrderForm">
+                        {% for candidate in file.candidates %}
+                        <li class="dashboardCandidate dashboardEntryRow" data-entry="{{ candidate.detailKey }}" data-order-key="{{ candidate.title }}">
+                            {% call order_node(candidate.color) %}
+                            <input type="checkbox" class="dashboardCandidateSelect" value="{{ candidate.detailKey }}" title="Select {{ candidate.title }} for the accept or deny actions">
+                            <span class="dashboardEntryLabel dashboardCandidateTitle">{{ candidate.title }}</span>
+                            {% endcall %}
+                            <div class="dashboardCandidateActions">
+                                <form method="post" action="{{ sendPromptUrl }}">
+                                    {{ csrf_input }}
+                                    <input type="hidden" name="prompt" value="{{ candidate.prompt }}">
+                                    <input type="hidden" name="title" value="Rule candidate: {{ candidate.title }}">
+                                    <button type="submit">Start prompt</button>
+                                </form>
+                            </div>
+                        </li>
+                        {% endfor %}
+                    </ol>
+                </div>
                 {% endfor %}
-            </ol>
-        </div>
-        {% endfor %}
-        {% endif %}
-        <h3>Ideas</h3>
-        <form method="post" class="dashboardIdeaForm" action="{{ captureIdeaUrl }}">
-            {{ csrf_input }}
-            <label for="ideaText">roadmap/ideas.md</label>
-            <textarea id="ideaText" name="idea" rows="3" required placeholder="An idea to pick up later — no goal created yet."></textarea>
-            <button type="submit">Save idea</button>
-        </form>
-        {% if ideas %}
-        <ul class="dashboardIdeaList">
-            {% for idea in ideas %}
-            <li class="dashboardIdea">
-                <span class="dashboardIdeaTitle">{{ idea.title }}</span>
-                {% if idea.body %}<pre class="dashboardCandidateBody">{{ idea.body }}</pre>{% endif %}
-                <form method="post" class="dashboardIdeaConvertForm" action="{{ sendPromptUrl }}">
+                {% endif %}
+                <h3>Ideas</h3>
+                <form method="post" class="dashboardIdeaForm" action="{{ captureIdeaUrl }}">
                     {{ csrf_input }}
-                    <input type="hidden" name="prompt" value="{{ idea.prompt }}">
-                    <input type="hidden" name="agent" value="brainstorm">
-                    <input type="hidden" name="title" value="Idea: {{ idea.title }}">
-                    <button type="submit">Convert to goal</button>
-                </form>
-                <form method="post" class="dashboardIdeaEditForm" action="{{ saveIdeaUrl }}">
-                    {{ csrf_input }}
-                    <input type="hidden" name="idea" value="{{ idea.title }}">
-                    <input type="hidden" name="page" value="{{ url('MMM:dashboard') }}#memory">
-                    <label for="ideaEditTitle{{ loop.index }}">Title</label>
-                    <input type="text" id="ideaEditTitle{{ loop.index }}" name="title"
-                        value="{{ idea.title }}" required>
-                    <label for="ideaEditProse{{ loop.index }}">The idea's prose — its recorded page, game and snapshot lines stay beneath it.</label>
-                    <textarea id="ideaEditProse{{ loop.index }}" name="prose" rows="4">{{ idea.prose }}</textarea>
+                    <label for="ideaText">roadmap/ideas.md</label>
+                    <textarea id="ideaText" name="idea" rows="3" required placeholder="An idea to pick up later — no goal created yet."></textarea>
                     <button type="submit">Save idea</button>
                 </form>
-            </li>
-            {% endfor %}
-        </ul>
-        {% endif %}
-        {% if doneItems %}
-        <h3>Done work</h3>
-        {% for item in doneItems %}
-        <details class="dashboardItem dashboardDoneItem" data-path="{{ item.path }}">
-            <summary>{{ item.name }}{% if item.sessions %} — <span class="dashboardDoneSessionTime">{{ item.sessions[0].time }}</span>{% endif %}</summary>
-            <p class="dashboardTreePath">{{ item.path }}</p>
-            {% if item.sessions %}
-            <ul class="dashboardDoneSessions">
-                {% for session in item.sessions %}
-                <li><a class="dashboardSessionLink" href="{{ session.url }}">{{ session.title }}</a> — <span class="dashboardDoneSessionTime">{{ session.time }}</span></li>
+                {% if ideas %}
+                <ul class="dashboardIdeaList">
+                    {% for idea in ideas %}
+                    <li class="dashboardIdea dashboardEntryRow" data-entry="{{ idea.detailKey }}">
+                        {{ entry_label(idea.title, '', 'dashboardIdeaTitle') }}
+                        {% if idea.conversionSession %}
+                        <p class="dashboardIdeaConverting">Being turned into a goal by <a class="dashboardSessionLink" href="{{ idea.conversionSession.url }}">{{ idea.conversionSession.title }}</a></p>
+                        {% endif %}
+                        <div class="dashboardIdeaActions">
+                            <form method="post" class="dashboardIdeaConvertForm" action="{{ sendPromptUrl }}">
+                                {{ csrf_input }}
+                                <input type="hidden" name="prompt" value="{{ idea.prompt }}">
+                                <input type="hidden" name="agent" value="brainstorm">
+                                <input type="hidden" name="title" value="{{ idea.sessionTitle }}">
+                                {% if idea.conversionSession %}
+                                <button type="submit" disabled title="A running session is already turning this idea into a goal.">Convert to goal</button>
+                                {% else %}
+                                <button type="submit">Convert to goal</button>
+                                {% endif %}
+                            </form>
+                            <form method="post" class="dashboardIdeaRemoveForm" action="{{ removeIdeaUrl }}">
+                                {{ csrf_input }}
+                                <input type="hidden" name="idea" value="{{ idea.title }}">
+                                <input type="hidden" name="page" value="{{ url('MMM:dashboard') }}#memory">
+                                <button type="submit">Remove idea</button>
+                            </form>
+                        </div>
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% endif %}
+                {% if doneItems %}
+                <h3>Done work</h3>
+                {% for item in doneItems %}
+                <details class="dashboardItem dashboardDoneItem" data-path="{{ item.path }}">
+                    <summary>{{ item.name }}{% if item.sessions %} — <span class="dashboardDoneSessionTime">{{ item.sessions[0].time }}</span>{% endif %}</summary>
+                    {% if item.sessions %}
+                    <ul class="dashboardDoneSessions">
+                        {% for session in item.sessions %}
+                        <li><a class="dashboardSessionLink" href="{{ session.url }}">{{ session.title }}</a> — <span class="dashboardDoneSessionTime">{{ session.time }}</span></li>
+                        {% endfor %}
+                    </ul>
+                    {% endif %}
+                    <div class="dashboardDoneChildren">
+                        {{ description_row(item) }}
+                        {% for subgoal in item.subgoals %}
+                        {{ done_subgoal(subgoal) }}
+                        {% endfor %}
+                        {% for file in item.memoryFiles %}
+                        {{ memory_file_row(file) }}
+                        {% endfor %}
+                    </div>
+                </details>
                 {% endfor %}
-            </ul>
-            {% endif %}
-            {{ file_edit_form(item.descriptionPath, item.content, saveFileUrl, csrf_input) }}
-            {% if item.subgoals or item.memoryFiles %}
-            <div class="dashboardDoneChildren">
-                {% for subgoal in item.subgoals %}
-                {{ done_subgoal(subgoal, saveFileUrl, csrf_input) }}
+                {% endif %}
+                {% if memoryFiles %}
+                <h3>Memory ladder files of goals without a done item</h3>
+                {% for file in memoryFiles %}
+                {{ memory_file_row(file) }}
                 {% endfor %}
-                {% for file in item.memoryFiles %}
-                {{ memory_file_details(file, saveFileUrl, csrf_input) }}
-                {% endfor %}
+                {% endif %}
             </div>
-            {% endif %}
-        </details>
-        {% endfor %}
-        {% endif %}
-        {% if memoryFiles %}
-        <h3>Memory ladder files of goals without a done item</h3>
-        {% for file in memoryFiles %}
-        {{ memory_file_details(file, saveFileUrl, csrf_input) }}
-        {% endfor %}
-        {% endif %}
-    </section>
-
-    <section class="dashboardSection" id="rules">
-        <nav class="dashboardSectionLinks">
-            {{ section_link('memory', 'Improving', back=True) }}
-        </nav>
-        <h2>Rules</h2>
-        {{ rule_list(rules, saveFileUrl, togglePlanningPriorityUrl, csrf_input) }}
+            {% call detail_pane('dashboardMemoryDetail', "The selected entry's path", 'Select an entry to edit it.') %}
+            {{ file_edit_form('', '', saveFileUrl, csrf_input) }}
+            <form method="post" class="dashboardCandidateEditForm" action="{{ saveCandidateTextUrl }}">
+                {{ csrf_input }}
+                <input type="hidden" name="path" value="">
+                <input type="hidden" name="candidate" value="">
+                <textarea name="text" rows="14"></textarea>
+                <button type="submit">Save candidate text</button>
+            </form>
+            <form method="post" class="dashboardIdeaEditForm" action="{{ saveIdeaUrl }}">
+                {{ csrf_input }}
+                <input type="hidden" name="idea" value="">
+                <input type="hidden" name="page" value="{{ url('MMM:dashboard') }}#memory">
+                <label for="ideaEditTitle">Title</label>
+                <input type="text" id="ideaEditTitle" name="title" value="" required>
+                <label for="ideaEditProse">The idea's prose — its recorded page, game and snapshot lines stay beneath it.</label>
+                <textarea id="ideaEditProse" name="prose" rows="4"></textarea>
+                <pre class="dashboardItemContent dashboardIdeaContext"></pre>
+                <button type="submit">Save idea</button>
+            </form>
+            {% endcall %}
+        </div>
     </section>
 
     <section class="dashboardSection" id="agents">

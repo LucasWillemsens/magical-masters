@@ -171,6 +171,18 @@ Make the dashboard a clear overview of its planning, operational, and improving 
 - [ ] In planning, show a selectable and reorderable mindmap of roadmap goals and completed subgoals belonging to work-in-progress goals; selecting a goal opens its description in a breadcrumb sidebar. The end-to-end check verifies the visible hierarchy, selection/details, and saved ordering.
 - [ ] Present roadmap and done artefacts in one navigable project tree while keeping the source roots clear. The end-to-end check verifies hierarchy, source identity, and readable descriptions in one dashboard view.
 
+#### Improving Page
+
+Make the improving page pleasant to work with: its sections are easy to edit, its rules and rule candidates can be ordered by priority and judged, and its ideas and memory can be acted on with one action.
+
+- [ ] Editing on the improving page works and looks the same way as editing in planning mode. The end-to-end check verifies that an item on the improving page is edited through the planning mode's interaction, without its full text being laid out on the page.
+- [ ] An idea on the improving page can be picked up and turned into a goal with one action. The end-to-end check verifies the action starts the existing idea-to-goal prompt for that idea and that the idea disappears once its goal exists.
+- [ ] A button on the improving page sends the memory ladder to the critic agent for review. The end-to-end check verifies the button starts a critic review of the selected memory files or of all of them.
+- [ ] An idea can be removed entirely from the improving page. The end-to-end check verifies the idea is gone from the page and from `roadmap/ideas.md` after removal.
+- [ ] Selected rule candidates can be accepted or denied with one direct action each, without an agent. The end-to-end check verifies accept writes the rules, deny removes the candidates, and that a refused action starts a prompt instead.
+- [ ] Rules and rule candidates sit at the top of the improving page, where they can be dragged into a priority order and edited. The end-to-end check verifies a dropped item keeps its new position, that a reordered rule's strictness follows its position, and that rules and candidates can be edited in place.
+
+
 ### Game Mechanics
 
 Turn rules, lane stats, special actions, bot turns, and win detection. Lives in MMM/models.py (BattleParticipant methods) and MMM/views.py (special actions, bot turn, game result).
@@ -338,4 +350,3 @@ Page flow from landing to a finished match: index → player page → create cha
 - [x] createGame renders a form (createGame.jinja2): pick an opponent, a deck (or "New" = whole collection), and a trusted starting card. initializeGame (POST) creates the human BattleParticipant, substitutes a fallback opponent when challenging yourself, adds the opponent as a robot challenger, and auto-titles the game "<challenger> vs <opponent>".
 - [x] viewGame/viewGameAsPlayer show game details (title, artwork, round, participants) with a confirm button. confirmChallenge calls _ensure_game_initialized: each participant's deck is shuffled into GameCards in deck order and the starting card is drawn, played to its lane, revealed and trusted; roundNumber starts at 1. Idempotent — re-confirming reuses existing GameCards (covered by test), so the confirm link doubles as a resume path.
 - [x] index lists all players and the 5 latest cards, plus a ResetGames link (resetGames wipes all game/battle/deck data). viewPlayer shows the player's challenges with lootPile, start time and participants, plus their owned card collection. viewCard shows a single card. base.jinja2 provides favicon and global stylesheets (style.css, cards.css) for every page.
-

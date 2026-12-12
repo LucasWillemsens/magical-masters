@@ -291,7 +291,8 @@ body.dashboardTabsEnabled .dashboardSection.active {
     margin: 0.6rem 0.25rem 0 0.75rem;
 }
 
-.dashboardMemorySelect {
+.dashboardMemorySelect,
+.dashboardCandidateSelect {
     flex: none;
     width: 0.95rem;
     height: 0.95rem;
@@ -312,12 +313,6 @@ body.dashboardTabsEnabled .dashboardSection.active {
     margin: 0;
     accent-color: var(--dashboard-accent);
     cursor: pointer;
-}
-
-.dashboardCandidateHead {
-    display: flex;
-    align-items: center;
-    gap: 0.4rem;
 }
 
 .dashboardPriorityItem {
@@ -471,7 +466,8 @@ body.dashboardTabsEnabled .dashboardSection.active {
     display: none;
 }
 
-.dashboardMindmapNode {
+.dashboardMindmapNode,
+.dashboardOrderNode {
     display: inline-flex;
     align-items: center;
     gap: 0.35rem;
@@ -491,7 +487,46 @@ body.dashboardTabsEnabled .dashboardSection.active {
     display: none;
 }
 
-.dashboardMindmapNode[draggable="true"] {
+.dashboardOrderForm {
+    display: none;
+}
+
+.dashboardOrderList {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    margin: 0 0 0.75rem 0;
+    padding: 0;
+    list-style: none;
+}
+
+.dashboardOrderNode {
+    display: flex;
+    width: 100%;
+    box-sizing: border-box;
+    white-space: normal;
+    text-align: left;
+    line-height: 1.35;
+    cursor: pointer;
+}
+
+.dashboardOrderNode .dashboardEntryLabel {
+    flex: 1;
+    padding: 0;
+    color: inherit;
+    font-weight: inherit;
+}
+
+.dashboardOrderRank {
+    flex: none;
+    padding: 0 0.4rem;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, 0.25);
+    font-size: 0.7rem;
+}
+
+.dashboardMindmapNode[draggable="true"],
+.dashboardOrderNode[draggable="true"] {
     cursor: grab;
 }
 
@@ -647,6 +682,40 @@ button.dashboardBreadcrumbBlocked {
 
 .dashboardGoalDetail .dashboardItemContent {
     max-height: 20rem;
+}
+
+.dashboardEntryLayout form[hidden],
+.dashboardEntryLayout pre[hidden] {
+    display: none;
+}
+
+.dashboardEntryList {
+    flex: 1;
+    min-width: 18rem;
+}
+
+.dashboardEntryLabel {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    width: 100%;
+    padding: 0.45rem 0.75rem;
+    color: inherit;
+    font: inherit;
+    font-weight: 600;
+    text-align: left;
+    overflow-wrap: anywhere;
+    cursor: pointer;
+}
+
+.dashboardEntryLabel .dashboardTreePath {
+    padding: 0;
+    font-weight: 400;
+}
+
+.dashboardEntryPicked .dashboardEntryLabel {
+    border-color: var(--dashboard-accent);
+    background: var(--dashboard-accent-soft);
 }
 
 .dashboardGoalDetailMissing {
@@ -1112,7 +1181,9 @@ button.dashboardBreadcrumbBlocked {
 .dashboardIdeaForm button,
 .dashboardIdeaEditForm button,
 .dashboardIdeaConvertForm button,
+.dashboardIdeaRemoveForm button,
 .dashboardMemoryCriticBar button,
+.dashboardCandidateDecisions button,
 .dashboardCandidateEditForm button,
 .dashboardCandidateActions button,
 .dashboardFileForm button,
@@ -1130,8 +1201,10 @@ button.dashboardBreadcrumbBlocked {
 .dashboardSteeringForm button:hover,
 .dashboardIdeaForm button:hover,
 .dashboardIdeaEditForm button:hover,
-.dashboardIdeaConvertForm button:hover,
+.dashboardIdeaConvertForm button:hover:not(:disabled),
+.dashboardIdeaRemoveForm button:hover,
 .dashboardMemoryCriticBar button:hover:not(:disabled),
+.dashboardCandidateDecisions button:hover:not(:disabled),
 .dashboardCandidateEditForm button:hover,
 .dashboardCandidateActions button:hover,
 .dashboardFileForm button:hover,
@@ -1141,8 +1214,8 @@ button.dashboardBreadcrumbBlocked {
     color: #ffffff;
 }
 
-.dashboardMindmapNewGoalForm button:disabled,
-.dashboardMemoryCriticAsk:disabled {
+.dashboardCandidateDecisions button:disabled,
+.dashboardMindmapNewGoalForm button:disabled {
     background: var(--dashboard-nav);
     color: var(--dashboard-muted);
     cursor: not-allowed;
@@ -1181,13 +1254,15 @@ button.dashboardBreadcrumbBlocked {
     padding: 0;
 }
 
-.dashboardCandidateActions {
+.dashboardCandidateActions,
+.dashboardIdeaActions {
     display: flex;
     flex-wrap: wrap;
     gap: 0.4rem;
 }
 
-.dashboardCandidateActions form {
+.dashboardCandidateActions form,
+.dashboardIdeaActions form {
     margin: 0;
 }
 
@@ -1212,20 +1287,10 @@ button.dashboardBreadcrumbBlocked {
     font-family: ui-monospace, monospace;
 }
 
-.dashboardCandidateList {
-    margin: 0 0 0.5rem 0;
-    padding-left: 1.75rem;
-}
-
 .dashboardCandidate {
     display: flex;
     flex-direction: column;
     gap: 0.3rem;
-    padding: 0.5rem 0.75rem;
-    margin-bottom: 0.5rem;
-    border: 1px solid var(--dashboard-border);
-    border-radius: 6px;
-    background: var(--dashboard-accent-soft);
 }
 
 .dashboardCandidateTitle {
@@ -1250,10 +1315,23 @@ button.dashboardBreadcrumbBlocked {
     gap: 0.4rem;
 }
 
-.dashboardIdeaConvertForm {
+.dashboardIdeaActions {
     margin: 0.4rem 0 0 0;
 }
 
+.dashboardIdeaConvertForm button:disabled {
+    background: var(--dashboard-nav);
+    color: var(--dashboard-muted);
+    cursor: not-allowed;
+}
+
+.dashboardIdeaConverting {
+    margin: 0.3rem 0 0 0;
+    color: var(--dashboard-muted);
+    font-size: 0.85rem;
+}
+
+.dashboardCandidateDecisions,
 .dashboardMemoryCriticBar {
     display: flex;
     flex-wrap: wrap;
@@ -1262,6 +1340,7 @@ button.dashboardBreadcrumbBlocked {
     margin: 0.6rem 0 1rem 0;
 }
 
+.dashboardCandidateDecisions form,
 .dashboardMemoryCriticBar form {
     margin: 0;
 }
@@ -1411,7 +1490,8 @@ button.dashboardBreadcrumbBlocked {
 
 /* a touch that starts on an orderable node belongs to its drag: the
    browser may never take it over for scrolling or zooming */
-.dashboardMindmapNode[draggable="true"] {
+.dashboardMindmapNode[draggable="true"],
+.dashboardOrderNode[draggable="true"] {
     touch-action: none;
     -webkit-touch-callout: none;
 }

@@ -15575,17 +15575,27 @@ class SessionCookieHostScopeTests(TestCase):
         self.assertTrue(session_cookie.value)
 
 
-class _DashboardCandidateLists(HTMLParser):
+class _DashboardEntryWalker(HTMLParser):
+    """A walker that reads the page's entry-details payload before walking,
+    so an entry row's editable text resolves from the key the row carries."""
+
+    def feed(self, data):
+        payload = _DashboardMindmapDetails("dashboardEntryDetails")
+        payload.feed(data)
+        self.entryDetails = payload.details
+        super().feed(data)
+
+
+class _DashboardCandidateLists(_DashboardEntryWalker):
     """Walks the rendered dashboard and records, for every candidate file
     block, the candidates.md path it edits, the section it renders in,
     and whether it renders outside every file disclosure; for every
     candidate row, its title, the path and candidate name its forms
     carry, the endpoints its forms post to with the button each submits
-    with, the edit textarea's current text, and the prompt text the
-    start-prompt form carries — so the improving page's candidate list
-    is asserted as rendered structure: always visible, leading the
-    improving page, every candidate carrying its text-edit, accept,
-    deny, and start-prompt affordances as plain buttons."""
+    with, the text its row opens in the detail pane's editor, and the
+    prompt text the start-prompt form carries — so the improving page's
+    candidate list is asserted as rendered structure: always visible,
+    every candidate a compact row carrying its start-prompt button."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -15597,7 +15607,6 @@ class _DashboardCandidateLists(HTMLParser):
         self._candidate = None
         self._form = None
         self._title_chars = None
-        self._text_chars = None
         self._button_chars = None
 
     def handle_starttag(self, tag, attrs):
@@ -15615,25 +15624,24 @@ class _DashboardCandidateLists(HTMLParser):
             }
             self.lists[self._path] = []
         elif self._path is not None and tag == 'li' and 'dashboardCandidate' in classes:
+            detail = self.entryDetails.get(attributes.get('data-entry'), {})
             self._candidate = {
                 'title': None,
                 'path': self._path,
-                'candidate': None,
+                'promptTitle': None,
                 'forms': [],
-                'text': None,
+                'text': detail.get('text'),
                 'promptText': None,
             }
         elif self._candidate is not None and tag == 'form':
             self._form = {'action': attributes.get('action'), 'button': None}
         elif self._candidate is not None and tag == 'input':
             name = attributes.get('name')
-            if name == 'candidate':
-                self._candidate['candidate'] = attributes.get('value')
+            if name == 'title':
+                self._candidate['promptTitle'] = attributes.get('value')
             elif name == 'prompt':
                 self._candidate['promptText'] = attributes.get('value')
-        elif self._candidate is not None and tag == 'textarea' and attributes.get('name') == 'text':
-            self._text_chars = []
-        elif self._candidate is not None and tag == 'button':
+        elif self._form is not None and tag == 'button':
             self._button_chars = []
         elif self._candidate is not None and tag == 'span' and 'dashboardCandidateTitle' in classes:
             self._title_chars = []
@@ -15641,8 +15649,6 @@ class _DashboardCandidateLists(HTMLParser):
     def handle_data(self, data):
         if self._title_chars is not None:
             self._title_chars.append(data)
-        elif self._text_chars is not None:
-            self._text_chars.append(data)
         elif self._button_chars is not None:
             self._button_chars.append(data)
 
@@ -15650,9 +15656,6 @@ class _DashboardCandidateLists(HTMLParser):
         if tag == 'span' and self._title_chars is not None:
             self._candidate['title'] = ''.join(self._title_chars)
             self._title_chars = None
-        elif tag == 'textarea' and self._text_chars is not None:
-            self._candidate['text'] = ''.join(self._text_chars)
-            self._text_chars = None
         elif tag == 'button' and self._button_chars is not None:
             self._form['button'] = ''.join(self._button_chars)
             self._button_chars = None
@@ -15673,14 +15676,15 @@ class _DashboardCandidateLists(HTMLParser):
             self._section_id = None
 
 
-class _DashboardFileForms(HTMLParser):
-    """Walks the rendered dashboard and records, for every per-file edit
-    form, the file path from its hidden input, the section that renders
-    it, and the textarea content it would save — so every displayed file
-    being editable, in the section that shows it, is asserted as
-    rendered structure. A form whose path input is still empty — the
-    mindmap sidebar's editor shell, filled when a goal is selected — is
-    no per-file form yet and is not recorded."""
+class _DashboardFileForms(_DashboardEntryWalker):
+    """Walks the rendered dashboard and records, for every displayed file
+    the page lets the user edit, the file path, the section that renders
+    it, and the content its editor would save — an always-open per-file
+    form, or a compact entry row that opens the file in its page's detail
+    pane — so every displayed file being editable, in the section that
+    shows it, is asserted as rendered structure. A form whose path input
+    is still empty — a detail pane's editor shell, filled when an entry
+    is picked — is no per-file form and is not recorded."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -15693,6 +15697,14 @@ class _DashboardFileForms(HTMLParser):
         attributes = dict(attrs)
         if tag == 'section':
             self._section_id = attributes.get('id')
+        elif 'dashboardEntryRow' in (attributes.get('class') or '').split():
+            detail = self.entryDetails[attributes.get('data-entry')]
+            if detail['kind'] == 'file':
+                self.forms[detail['path']] = {
+                    'section': self._section_id,
+                    'path': detail['path'],
+                    'content': detail['content'],
+                }
         elif tag == 'form' and 'dashboardFileForm' in (attributes.get('class') or '').split():
             self._form = {'section': self._section_id}
         elif self._form is not None and tag == 'input' and attributes.get('name') == 'path':
@@ -15801,21 +15813,20 @@ class _DashboardMindmap(HTMLParser):
 
 
 class _DashboardMindmapDetails(HTMLParser):
-    """Reads the JSON payload the mindmap section ships to the browser:
-    for every goal node its name, its planning state, the description
-    file its edit form saves, the prose the sidebar shows, and the raw
-    description content — so the per-goal data behind the sidebar is
-    asserted as what the page actually serves, a valid size annotation
-    never reading as prose and the raw file still saving whole."""
+    """Reads one JSON payload a dashboard detail pane is filled from: the
+    mindmap's per-goal details, or the improving and rules pages' per-entry
+    details (kind, name, path, and the editable text the pane's save form
+    posts) — so the data behind a pane is asserted as what the page serves."""
 
-    def __init__(self):
+    def __init__(self, script_id="dashboardMindmapDetails"):
         super().__init__(convert_charrefs=True)
         self.details = {}
+        self._script_id = script_id
         self._in_details_script = False
         self._script_chars = []
 
     def handle_starttag(self, tag, attrs):
-        if tag == "script" and dict(attrs).get("id") == "dashboardMindmapDetails":
+        if tag == "script" and dict(attrs).get("id") == self._script_id:
             self._in_details_script = True
 
     def handle_data(self, data):
@@ -16094,6 +16105,69 @@ class _DashboardPriorityForms(HTMLParser):
             self._form = None
         elif tag == 'section':
             self._section = None
+
+
+class _DashboardOrderLists(HTMLParser):
+    """Walks the rendered dashboard and records every priority-ordered
+    list in document order — the rules, then each candidates.md's
+    candidates — with the form its rows post their order through (action
+    and fields) and, for every row, its order key, the entry its click
+    opens, whether it drags, its priority color, the rank it shows, and
+    the checkboxes it carries — so the improving page's two ordered lists
+    are asserted as rendered structure."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.lists = []
+        self._list = None
+        self._row = None
+        self._form = None
+        self._rank_chars = None
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        classes = (attributes.get('class') or '').split()
+        if tag == 'form' and 'dashboardOrderForm' in classes:
+            self._form = {'action': attributes.get('action'), 'fields': {}}
+        elif self._form is not None and tag == 'input' and attributes.get('name') != 'csrfmiddlewaretoken':
+            self._form['fields'][attributes.get('name')] = attributes.get('value')
+        elif tag == 'ol' and 'dashboardOrderList' in classes:
+            self._list = {'form': self._form, 'rows': []}
+            self.lists.append(self._list)
+            self._form = None
+        elif self._list is not None and tag == 'li':
+            self._row = {
+                'key': attributes.get('data-order-key'),
+                'entry': attributes.get('data-entry'),
+                'draggable': False,
+                'color': None,
+                'rank': '',
+                'checkboxes': [],
+            }
+            self._list['rows'].append(self._row)
+        elif self._row is not None:
+            if 'dashboardOrderNode' in classes:
+                self._row['draggable'] = attributes.get('draggable') == 'true'
+                self._row['color'] = _mindmap_style_value(attributes.get('style') or '', '--node-color')
+            elif tag == 'input' and attributes.get('type') == 'checkbox':
+                self._row['checkboxes'].extend(
+                    name for name in classes if name.startswith('dashboard')
+                )
+            elif tag == 'span' and 'dashboardOrderRank' in classes:
+                self._rank_chars = []
+
+    def handle_data(self, data):
+        if self._rank_chars is not None:
+            self._rank_chars.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == 'span' and self._rank_chars is not None:
+            self._row['rank'] = ''.join(self._rank_chars)
+            self._rank_chars = None
+        elif tag == 'li' and self._row is not None:
+            self._row = None
+        elif tag == 'ol' and self._list is not None:
+            self._list = None
 
 
 class _DashboardSessions(HTMLParser):
@@ -16632,14 +16706,14 @@ class _DashboardUsage(HTMLParser):
             self._section = None
 
 
-class _DashboardDoneItems(HTMLParser):
+class _DashboardDoneItems(_DashboardEntryWalker):
     """Walks the rendered dashboard's memory section and records every
     done item in document order: its name, the sessions it links with
     their history targets and stamps, and whether it carries the
-    description edit field — beside the goal tree the items nest: every
-    subgoal with the goal it hangs beneath and the prose it shows,
-    every file edit form with the goal it renders under, and whether
-    every item and subgoal renders collapsed — so the done work's
+    description's entry row — beside the goal tree the items nest: every
+    subgoal with the goal it hangs beneath and the description its entry
+    row opens, every file entry row with the goal it renders under, and
+    whether every item and subgoal renders collapsed — so the done work's
     newest-session-first presentation, its session attribution, its
     hidden nested subgoals, and the memory ladder files placed under
     their goals are asserted as rendered structure."""
@@ -16655,14 +16729,10 @@ class _DashboardDoneItems(HTMLParser):
         self._item_depth = 0
         self._goal_paths = []
         self._goal_depths = []
-        self._prose_owner = None
         self._summary_chars = None
-        self._prose_chars = None
         self._in_sessions = False
         self._session_href = None
         self._session_chars = None
-        self._in_file_form = False
-        self._file_form_goal = None
 
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
@@ -16696,7 +16766,6 @@ class _DashboardDoneItems(HTMLParser):
                     self.subgoals[attributes.get('data-path')] = subgoal
                     self._goal_paths.append(attributes.get('data-path'))
                     self._goal_depths.append(self._item_depth)
-                    self._prose_owner = subgoal
         elif self._item is not None:
             if tag == 'summary' and self._item['summary'] is None:
                 self._summary_chars = []
@@ -16707,33 +16776,26 @@ class _DashboardDoneItems(HTMLParser):
                 self._session_chars = []
             elif tag == 'a' and self._session_chars is not None:
                 self._session_href = attributes.get('href')
-        if tag == 'pre' and 'dashboardItemContent' in classes and (
-            self._prose_owner is not None and self._prose_owner['prose'] is None
-        ):
-            self._prose_chars = []
-        if tag == 'form' and 'dashboardFileForm' in classes:
-            self._in_file_form = True
-            self._file_form_goal = self._goal_paths[-1] if self._goal_paths else None
-            if self._item is not None:
-                self._item['hasForm'] = True
-        elif self._in_file_form and tag == 'input' and attributes.get('name') == 'path':
-            self.fileParents[attributes.get('value')] = self._file_form_goal
+        detail = self.entryDetails.get(attributes.get('data-entry'), {})
+        if 'dashboardEntryRow' in classes and detail['kind'] == 'file':
+            goal_path = self._goal_paths[-1] if self._goal_paths else None
+            self.fileParents[detail['path']] = goal_path
+            if goal_path is not None and detail['path'] == goal_path + '/description.txt':
+                if goal_path in self.subgoals:
+                    self.subgoals[goal_path]['prose'] = detail['content']
+                else:
+                    self._item['hasForm'] = True
 
     def handle_data(self, data):
         if self._summary_chars is not None:
             self._summary_chars.append(data)
         elif self._session_chars is not None:
             self._session_chars.append(data)
-        elif self._prose_chars is not None:
-            self._prose_chars.append(data)
 
     def handle_endtag(self, tag):
         if tag == 'summary' and self._summary_chars is not None:
             self._item['summary'] = ''.join(self._summary_chars).strip()
             self._summary_chars = None
-        elif tag == 'pre' and self._prose_chars is not None:
-            self._prose_owner['prose'] = ''.join(self._prose_chars)
-            self._prose_chars = None
         elif tag == 'li' and self._session_chars is not None:
             self._item['sessions'].append(
                 (self._session_href, ''.join(self._session_chars).strip())
@@ -16741,9 +16803,6 @@ class _DashboardDoneItems(HTMLParser):
             self._session_chars = None
         elif tag == 'ul' and self._in_sessions:
             self._in_sessions = False
-        elif tag == 'form' and self._in_file_form:
-            self._in_file_form = False
-            self._file_form_goal = None
         elif tag == 'details' and self._item is not None:
             self._item_depth -= 1
             if self._goal_depths and self._goal_depths[-1] > self._item_depth:
@@ -16756,12 +16815,13 @@ class _DashboardDoneItems(HTMLParser):
             self._section = None
 
 
-class _DashboardIdeas(HTMLParser):
+class _DashboardIdeas(_DashboardEntryWalker):
     """Walks the rendered dashboard's memory section and records the idea
     capture: the endpoint the capture form posts to and whether its
     textarea is required, and every captured idea the list beneath the
-    form shows, in document order, with the heading text and body it
-    stored — so the improving page's idea capture and its captured-ideas
+    form shows, in document order, with the heading text its row shows
+    and the prose and recorded context lines its row opens in the detail
+    pane — so the improving page's idea capture and its captured-ideas
     list are asserted as rendered structure."""
 
     def __init__(self):
@@ -16772,7 +16832,6 @@ class _DashboardIdeas(HTMLParser):
         self._section = None
         self._idea = None
         self._title_chars = None
-        self._body_chars = None
 
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
@@ -16785,25 +16844,23 @@ class _DashboardIdeas(HTMLParser):
             elif tag == 'textarea' and attributes.get('name') == 'idea':
                 self.textareaRequired = 'required' in attributes
             elif tag == 'li' and 'dashboardIdea' in classes:
-                self._idea = {'title': None, 'body': None}
+                detail = self.entryDetails[attributes.get('data-entry')]
+                self._idea = {
+                    'title': None,
+                    'prose': detail['prose'],
+                    'context': detail['context'],
+                }
             elif self._idea is not None and tag == 'span' and 'dashboardIdeaTitle' in classes:
                 self._title_chars = []
-            elif self._idea is not None and tag == 'pre':
-                self._body_chars = []
 
     def handle_data(self, data):
         if self._title_chars is not None:
             self._title_chars.append(data)
-        elif self._body_chars is not None:
-            self._body_chars.append(data)
 
     def handle_endtag(self, tag):
         if tag == 'span' and self._title_chars is not None:
             self._idea['title'] = ''.join(self._title_chars)
             self._title_chars = None
-        elif tag == 'pre' and self._body_chars is not None:
-            self._idea['body'] = ''.join(self._body_chars)
-            self._body_chars = None
         elif tag == 'li' and self._idea is not None:
             self.ideas.append(self._idea)
             self._idea = None
@@ -16811,44 +16868,85 @@ class _DashboardIdeas(HTMLParser):
             self._section = None
 
 
-class _DashboardImprovingPrompts(HTMLParser):
+class _DashboardImprovingPrompts(_DashboardEntryWalker):
     """Walks the rendered dashboard's memory section and records the
     improving page's queued-agent-prompt affordances: the critic bar's
-    selection and all-files forms with the paths each posts, the button
-    each submits with, and the disabled state and explanation the
-    selection button carries while nothing is selected; every memory
+    review form with the paths it posts and the label, explanation, and
+    disabled state of the one button it submits with; every memory
     ladder file's selection checkbox with the path it names; and every
     idea's convert-to-goal form with the brainstorm prompt, agent, and
-    session title it carries — so the prompts the improving page's
-    buttons queue are asserted as rendered structure."""
+    session title it carries, whether that button is blocked, the
+    running conversion session the row names, and the remove form with
+    the action and fields it posts — so the prompts the improving page's
+    buttons queue are asserted as rendered structure. Beside them it
+    records the section's visible text, every compact entry row's key,
+    and the detail pane's save forms per entry kind with the action and
+    the fields each posts."""
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.criticForms = []
         self.checkboxes = []
+        self.candidateSelections = []
+        self.candidateDecisions = []
         self.ideaConverts = []
+        self.text = []
+        self.entryRows = []
+        self.paneForms = {}
+        self._in_pane = False
+        self._pane_form = None
         self._section = None
         self._critic_form = None
+        self._decision = None
         self._idea = None
         self._in_convert = False
+        self._remove_form = None
         self._title_chars = None
+        self._converting_chars = None
         self._button_target = None
         self._button_chars = None
 
     def handle_starttag(self, tag, attrs):
         attributes = dict(attrs)
         classes = (attributes.get('class') or '').split()
+        if self._section == 'memory':
+            if 'dashboardEntryRow' in classes:
+                self.entryRows.append(attributes.get('data-entry'))
+            if tag == 'aside':
+                self._in_pane = True
+            elif self._in_pane and tag == 'form':
+                pane_kinds = {
+                    'dashboardFileForm': 'file',
+                    'dashboardCandidateEditForm': 'candidate',
+                    'dashboardIdeaEditForm': 'idea',
+                }
+                kind = next(pane_kinds[name] for name in classes if name in pane_kinds)
+                self._pane_form = {'action': attributes.get('action'), 'fields': {}}
+                self.paneForms[kind] = self._pane_form
+            elif (
+                self._pane_form is not None
+                and tag in ('input', 'textarea')
+                and attributes.get('name') != 'csrfmiddlewaretoken'
+            ):
+                self._pane_form['fields'][attributes.get('name')] = attributes.get('value', '')
         if tag == 'section':
             self._section = attributes.get('id')
         elif self._section == 'memory':
-            if tag == 'form' and (
-                'dashboardMemoryCriticForm' in classes
-                or 'dashboardMemoryCriticAll' in classes
-            ):
+            if tag == 'form' and 'dashboardMemoryCriticForm' in classes:
                 self._critic_form = {
-                    'selected': 'dashboardMemoryCriticForm' in classes,
                     'action': attributes.get('action'),
                     'paths': None,
+                    'button': None,
+                    'buttonTitle': None,
+                    'disabled': False,
+                }
+            elif tag == 'form' and (
+                'dashboardCandidateAcceptForm' in classes
+                or 'dashboardCandidateDenyForm' in classes
+            ):
+                self._decision = {
+                    'action': attributes.get('action'),
+                    'selection': None,
                     'button': None,
                     'buttonTitle': None,
                     'disabled': False,
@@ -16856,6 +16954,11 @@ class _DashboardImprovingPrompts(HTMLParser):
             elif tag == 'form' and 'dashboardIdeaConvertForm' in classes:
                 self._in_convert = True
                 self._idea['action'] = attributes.get('action')
+            elif tag == 'form' and 'dashboardIdeaRemoveForm' in classes:
+                self._remove_form = {'action': attributes.get('action'), 'fields': {}}
+                self._idea['remove'] = self._remove_form
+            elif tag == 'p' and 'dashboardIdeaConverting' in classes:
+                self._converting_chars = []
             elif tag == 'input' and 'dashboardMemorySelect' in classes:
                 self.checkboxes.append(attributes.get('data-path'))
             elif tag == 'li' and 'dashboardIdea' in classes:
@@ -16866,12 +16969,22 @@ class _DashboardImprovingPrompts(HTMLParser):
                     'agent': None,
                     'titlePosted': None,
                     'button': None,
+                    'buttonTitle': None,
+                    'convertDisabled': False,
+                    'converting': None,
+                    'remove': None,
                 }
             elif self._idea is not None and tag == 'span' and 'dashboardIdeaTitle' in classes:
                 self._title_chars = []
             elif tag == 'input':
-                if self._critic_form is not None and attributes.get('name') == 'paths':
+                if self._decision is not None and attributes.get('name') == 'selection':
+                    self._decision['selection'] = attributes.get('value')
+                elif 'dashboardCandidateSelect' in classes:
+                    self.candidateSelections.append(attributes.get('value'))
+                elif self._critic_form is not None and attributes.get('name') == 'paths':
                     self._critic_form['paths'] = attributes.get('value')
+                elif self._remove_form is not None and attributes.get('name') != 'csrfmiddlewaretoken':
+                    self._remove_form['fields'][attributes.get('name')] = attributes.get('value')
                 elif self._in_convert:
                     name = attributes.get('name')
                     if name == 'prompt':
@@ -16886,18 +16999,37 @@ class _DashboardImprovingPrompts(HTMLParser):
                     self._button_target = self._critic_form
                     self._critic_form['disabled'] = 'disabled' in attributes
                     self._critic_form['buttonTitle'] = attributes.get('title')
+                elif self._decision is not None:
+                    self._button_target = self._decision
+                    self._decision['disabled'] = 'disabled' in attributes
+                    self._decision['buttonTitle'] = attributes.get('title')
                 elif self._in_convert:
                     self._button_target = self._idea
+                    self._idea['convertDisabled'] = 'disabled' in attributes
+                    self._idea['buttonTitle'] = attributes.get('title')
+                elif self._remove_form is not None:
+                    self._button_target = self._remove_form
                 else:
                     self._button_target = None
 
     def handle_data(self, data):
+        if self._section == 'memory':
+            self.text.append(data)
         if self._title_chars is not None:
             self._title_chars.append(data)
         elif self._button_chars is not None:
             self._button_chars.append(data)
+        elif self._converting_chars is not None:
+            self._converting_chars.append(data)
 
     def handle_endtag(self, tag):
+        if tag == 'p' and self._converting_chars is not None:
+            self._idea['converting'] = ' '.join(''.join(self._converting_chars).split())
+            self._converting_chars = None
+        if tag == 'aside':
+            self._in_pane = False
+        elif tag == 'form' and self._pane_form is not None:
+            self._pane_form = None
         if tag == 'span' and self._title_chars is not None:
             self._idea['title'] = ''.join(self._title_chars)
             self._title_chars = None
@@ -16910,8 +17042,13 @@ class _DashboardImprovingPrompts(HTMLParser):
             if self._critic_form is not None:
                 self.criticForms.append(self._critic_form)
                 self._critic_form = None
+            elif self._decision is not None:
+                self.candidateDecisions.append(self._decision)
+                self._decision = None
             elif self._in_convert:
                 self._in_convert = False
+            elif self._remove_form is not None:
+                self._remove_form = None
         elif tag == 'li' and self._idea is not None:
             self.ideaConverts.append(self._idea)
             self._idea = None
@@ -17917,16 +18054,8 @@ assert(activeSectionIds().join() === 'mindmap',
     'the back link returns to the planning page');
 assert(document.body.classes.has('dashboardPlanningBoard'),
     'returning to the planning page pins the page against touch scrolling again');
-const rulesLink = linkInside('memory', 'rules');
-assert(rulesLink !== null, 'the improving page links the rules page');
-fireElement(rulesLink, 'click');
-assert(activeSectionIds().join() === 'rules',
-    'the link opens the rules page');
-const rulesBack = linkInside('rules', 'memory');
-assert(rulesBack !== null, 'the rules page links back to the improving page');
-fireElement(rulesBack, 'click');
-assert(activeSectionIds().join() === 'memory',
-    'the back link returns to the improving page');
+assert(linkInside('memory', 'rules') === null,
+    'the improving page holds the rules itself and links no separate rules page');
 const overviewBack = linkInside('memory', 'overview');
 assert(overviewBack !== null, 'the improving page links back to the overview');
 fireElement(overviewBack, 'click');
@@ -18030,7 +18159,13 @@ console.log(JSON.stringify({
 """
 
 
-SCAFFOLDING_TOOLS = (dashboard_data.RULES_FORMAT_SCRIPT, dashboard_data.SESSION_REPORT_SCRIPT)
+RULES_CHECK_SCRIPT = Path(".opencode/skills/rules-management/scripts/check_rules.py")
+
+SCAFFOLDING_TOOLS = (
+    dashboard_data.RULES_FORMAT_SCRIPT,
+    dashboard_data.SESSION_REPORT_SCRIPT,
+    RULES_CHECK_SCRIPT,
+)
 
 
 @skipUnless(
@@ -18890,7 +19025,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         overview.feed(page)
                         self.assertEqual(
                             set(overview.sections),
-                            {"overview", "mindmap", "priorities", "sessions", "memory", "rules", "agents"},
+                            {"overview", "mindmap", "priorities", "sessions", "memory", "agents"},
                             "The dashboard's pages are the overview, the three mode pages, and the"
                             " sub pages the modes link — the steering page merged into the"
                             " operational one.",
@@ -18944,14 +19079,13 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         )
                         self.assertEqual(
                             set(overview.sections["memory"]["navTargets"]),
-                            {"overview", "rules", "agents"},
-                            "The improving page links back to the overview and to its rules and"
-                            " agents pages.",
+                            {"overview", "agents"},
+                            "The improving page links back to the overview and to its agents page.",
                         )
-                        self.assertEqual(
-                            set(overview.sections["rules"]["navTargets"]),
-                            {"memory"},
-                            "The rules page links back to the improving page.",
+                        self.assertNotIn(
+                            "rules",
+                            overview.sections,
+                            "No separate rules page remains — the rules live on the improving page.",
                         )
                         self.assertEqual(
                             set(overview.sections["agents"]["navTargets"]),
@@ -19750,11 +19884,16 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                 [],
                                 f"No recent session names this goal: {quiet_goal}",
                             )
+                        rules_payload = _DashboardMindmapDetails("dashboardEntryDetails")
+                        rules_payload.feed(page)
                         self.assertIn(
                             "## Rules version log\n- 2026-11-01 — probe-rule v1 — the probe",
-                            page,
+                            rules_payload.details["rules.md"]["content"],
                         )
-                        self.assertIn("Probe: rule from the rules directory.", page)
+                        self.assertEqual(
+                            rules_payload.details["rules/probe-rule.md"]["content"],
+                            "Probe: rule from the rules directory.",
+                        )
                         self.assertIn("Fix the trusted card hover zoom", page)
                         self.assertNotIn("Unrelated other repo session", page)
                         self.assertNotIn(
@@ -19817,28 +19956,23 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         for candidate in memory_candidates:
                             self.assertEqual(
                                 candidate["forms"],
-                                [
-                                    (candidate_text_url, "Save candidate text"),
-                                    (candidate_accept_url, "Accept as rule"),
-                                    (candidate_deny_url, "Deny"),
-                                    (send_prompt_url, "Start prompt"),
-                                ],
-                                f"The candidate {candidate['title']} carries its text edit,"
-                                " accept, deny, and start prompt as plain buttons, no"
-                                " drag-drop anywhere.",
+                                [(send_prompt_url, "Start prompt")],
+                                f"The candidate {candidate['title']} carries its start prompt"
+                                " as a plain button and no accept or deny of its own; its text"
+                                " edit lives in the detail pane its row opens.",
                             )
                             self.assertEqual(
-                                candidate["candidate"],
-                                candidate["title"],
-                                "Every affordance names the candidate its own file holds.",
+                                candidate["promptTitle"],
+                                f"Rule candidate: {candidate['title']}",
+                                "The start prompt names the candidate its own file holds.",
                             )
                         self.assertEqual(
                             memory_candidates[0]["text"],
                             "## Probe first candidate\n"
                             "- Pattern: probe pattern one.\n"
                             "- Evidence: PR 40.\n\n",
-                            "The edit textarea holds the candidate's own section text, its"
-                            " heading line included.",
+                            "The candidate's row opens its own section text in the editor,"
+                            " its heading line included.",
                         )
                         self.assertIn(
                             "Resolve the rule candidate 'Probe first candidate'",
@@ -19876,6 +20010,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                 "done/dashboard-usability/agent-session-history/scratchpad.md",
                                 "roadmap/second-area/second-leaf/scratchpad.md",
                                 "done/dashboard-usability/description.txt",
+                                "done/dashboard-usability/unified-project-tree/description.txt",
+                                "done/dashboard-usability/agent-session-history/description.txt",
                                 "done/recent-delivery/description.txt",
                                 "done/older-delivery/description.txt",
                                 "done/no-sessions-recent/description.txt",
@@ -19886,10 +20022,9 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                 "STEERING.md",
                                 ".opencode/agents/probe-agent.md",
                             },
-                            "The mindmap's own description files render no server-side edit"
-                            " fields — its sidebar owns their editing — and every other displayed"
-                            " file's content sits in its always-open editable field, the done"
-                            " root goals' descriptions included.",
+                            "The mindmap's roadmap description files are edited in its own"
+                            " sidebar alone, and every other displayed file is editable — the"
+                            " done goals' descriptions, nested subgoals included.",
                         )
                         self.assertEqual(
                             file_forms.forms["rules/probe-rule.md"]["content"],
@@ -20013,7 +20148,11 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertEqual(
                             done_view.fileParents,
                             {
+                                "rules.md": None,
+                                "rules/probe-rule.md": None,
                                 "done/dashboard-usability/description.txt": "done/dashboard-usability",
+                                "done/dashboard-usability/unified-project-tree/description.txt": "done/dashboard-usability/unified-project-tree",
+                                "done/dashboard-usability/agent-session-history/description.txt": "done/dashboard-usability/agent-session-history",
                                 "roadmap/dashboard-usability/lessons.md": "done/dashboard-usability",
                                 "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md": "done/dashboard-usability",
                                 "roadmap/dashboard-usability/unified-project-tree/candidates.md": "done/dashboard-usability/unified-project-tree",
@@ -20030,8 +20169,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "Every memory ladder file renders under the goal it belongs"
                             " to — a delivered subgoal's under that subgoal, a roadmap"
                             " goal's under the delivered root it was delivered beneath"
-                            " — and a file whose goal has no done item in the memory"
-                            " view's own list, no done root carries it.",
+                            " — a file whose goal has no done item in the memory"
+                            " view's own list, no done root carries it — and the rules and"
+                            " their version log render in that list too, beside the"
+                            " candidates.",
                         )
 
                         edited_recent = self.client.post(
@@ -20399,7 +20540,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             [
                                 {
                                     "title": "Probe: an idea to pick up later, without a goal yet.",
-                                    "body": None,
+                                    "prose": "",
+                                    "context": "",
                                 }
                             ],
                             "The captured idea lists beneath the capture form for later review.",
@@ -20423,11 +20565,13 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             [
                                 {
                                     "title": "Probe: an idea to pick up later, without a goal yet.",
-                                    "body": None,
+                                    "prose": "",
+                                    "context": "",
                                 },
                                 {
                                     "title": "Probe: a bigger idea.",
-                                    "body": "It needs a second line of detail.\n",
+                                    "prose": "It needs a second line of detail.",
+                                    "context": "",
                                 },
                             ],
                             "The captured-ideas list shows every stored entry, newest last.",
@@ -20871,7 +21015,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertEqual(saved_rule.status_code, 302)
                         self.assertEqual(
                             saved_rule["Location"],
-                            dashboard_url + "?saved=rules/probe-rule.md#rules",
+                            dashboard_url + "?saved=rules/probe-rule.md#memory",
                         )
                         self.assertEqual(
                             (working_repo / "rules" / "probe-rule.md").read_text(),
@@ -21062,7 +21206,11 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "Every marking checkbox posts to the planning-priority endpoint.",
                         )
                         self.assertEqual(
-                            [(form["path"], form["candidate"]) for form in unmarked_forms.forms if form["section"] == "rules"],
+                            [
+                                (form["path"], form["candidate"])
+                                for form in unmarked_forms.forms
+                                if form["section"] == "memory" and not form["candidate"]
+                            ],
                             [("rules/probe-rule.md", "")],
                             "Every rule file in rules/ carries a marking checkbox; the rules.md version log, a log and not a rule, carries none.",
                         )
@@ -21070,20 +21218,11 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             [
                                 (form["path"], form["candidate"])
                                 for form in unmarked_forms.forms
-                                if form["section"] == "memory"
+                                if form["section"] == "memory" and form["candidate"]
                             ],
-                            [
-                                (
-                                    "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
-                                    "Probe first candidate",
-                                ),
-                                (
-                                    "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
-                                    "Probe second candidate",
-                                ),
-                                ("done/dashboard-usability/candidates.md", "Delivered probe candidate"),
-                            ],
-                            "Every candidate row carries a marking checkbox in the memory view.",
+                            [],
+                            "No rule candidate carries a top-priority checkbox; it belongs to"
+                            " existing rules alone.",
                         )
                         self.assertFalse(
                             any(form["checked"] for form in unmarked_forms.forms),
@@ -21097,10 +21236,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
 
                         marked_rule = self.client.post(
                             toggle_priority_url,
-                            {"path": "rules/probe-rule.md", "candidate": "", "from": "rules", "mark": "true"},
+                            {"path": "rules/probe-rule.md", "candidate": "", "from": "memory", "mark": "true"},
                         )
                         self.assertEqual(marked_rule.status_code, 302)
-                        self.assertEqual(marked_rule["Location"], dashboard_url + "#rules")
+                        self.assertEqual(marked_rule["Location"], dashboard_url + "#memory")
                         self.assertEqual(
                             (working_repo / "rules" / "probe-rule.md").read_text(),
                             "priority: current\nProbe: rule edited from the dashboard.",
@@ -21178,27 +21317,38 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "".join(marked_sections.sections["priorities"]["text"]),
                             "The priorities view shows the marked candidate's own substance.",
                         )
-                        rules_forms = [form for form in marked_forms.forms if form["section"] == "rules"]
+                        rules_forms = [
+                            form
+                            for form in marked_forms.forms
+                            if form["section"] == "memory" and form["candidate"] == ""
+                        ]
                         self.assertEqual(
                             [form["path"] for form in rules_forms],
                             ["rules/probe-rule.md"],
                             "The rules view keeps every rule's checkbox.",
                         )
                         self.assertTrue(rules_forms[0]["checked"])
-                        candidates_forms = [form for form in marked_forms.forms if form["section"] == "memory"]
+                        candidates_forms = [
+                            form
+                            for form in marked_forms.forms
+                            if form["section"] == "memory" and form["candidate"]
+                        ]
                         self.assertEqual(
-                            [(form["candidate"], form["checked"]) for form in candidates_forms],
-                            [
-                                ("Probe first candidate", True),
-                                ("Probe second candidate", False),
-                                ("Delivered probe candidate", False),
-                            ],
-                            "The memory view keeps every candidate row's checkbox, only the marked one checked.",
+                            candidates_forms,
+                            [],
+                            "The improving page gives no rule candidate a top-priority checkbox,"
+                            " marked or not.",
+                        )
+                        marked_rule_files = _DashboardFileForms()
+                        marked_rule_files.feed(marked_page)
+                        self.assertEqual(
+                            marked_rule_files.forms["rules.md"]["section"],
+                            "memory",
+                            "The improving page still lists the unmarkable version log beside the rules.",
                         )
                         self.assertIn(
                             "## Rules version log\n- 2026-11-01 — probe-rule v1 — the probe's first rule",
-                            "".join(marked_sections.sections["rules"]["text"]),
-                            "The rules view still shows the unmarkable version log beside the marked rule.",
+                            marked_rule_files.forms["rules.md"]["content"],
                         )
 
                         unmarked_rule = self.client.post(
@@ -21280,17 +21430,13 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         edited_marked_forms.feed(self.client.get(dashboard_url).content.decode())
                         self.assertEqual(
                             [
-                                (form["candidate"], form["checked"])
+                                form["candidate"]
                                 for form in edited_marked_forms.forms
-                                if form["section"] == "memory"
+                                if form["section"] == "memory" and form["candidate"]
                             ],
-                            [
-                                ("Probe first candidate", True),
-                                ("Probe second candidate", False),
-                                ("Delivered probe candidate", False),
-                            ],
-                            "The memory view keeps showing every candidate, the edited one"
-                            " still checked.",
+                            [],
+                            "The improving page shows every candidate without a top-priority"
+                            " checkbox, the marked and edited one included.",
                         )
 
                         unmarked_candidate = self.client.post(
@@ -21486,21 +21632,18 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         )
                         accepted = self.client.post(
                             candidate_accept_url,
-                            {
-                                "path": "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
-                                "candidate": "Probe first candidate",
-                            },
+                            {"selection": "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md" + "#Probe first candidate"},
                         )
                         self.assertEqual(accepted.status_code, 302)
                         self.assertEqual(
                             accepted["Location"],
-                            dashboard_url + "?saved=rules/probe-first-candidate.md#rules",
-                            "The accept lands on the rules page that shows the new rule"
+                            dashboard_url + "?saved=rules/probe-first-candidate.md#memory",
+                            "The accept lands on the improving page that shows the new rule"
                             " editable.",
                         )
                         self.assertEqual(
                             (working_repo / "rules" / "probe-first-candidate.md").read_text(),
-                            "## Strictness\n1\n\n"
+                            "## Strictness\n2\n\n"
                             "## Scope\nrepo wide\n\n"
                             "## Description\n"
                             "- Pattern: probe pattern one, sharpened on the board.\n"
@@ -21510,7 +21653,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             " — rule candidate accepted from the improving board\n",
                             "The accept promotes the candidate into a new rule file in the"
                             " rules-management format, its body the rule's description and the"
-                            " goal that recorded it the context.",
+                            " goal that recorded it the context; the first of two candidates"
+                            " gives the rule the strictness that matches that position.",
                         )
                         self.assertEqual(
                             (working_repo / "rules.md").read_text(),
@@ -21543,17 +21687,14 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         accepted_forms.feed(accepted_page)
                         self.assertEqual(
                             accepted_forms.forms["rules/probe-first-candidate.md"]["section"],
-                            "rules",
-                            "The accepted rule renders on the rules page, editable like every"
-                            " displayed file.",
+                            "memory",
+                            "The accepted rule renders on the improving page, editable like"
+                            " every displayed file.",
                         )
                         self.assertEqual(
                             self.client.post(
                                 candidate_accept_url,
-                                {
-                                    "path": "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
-                                    "candidate": "Probe first candidate",
-                                },
+                                {"selection": "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md" + "#Probe first candidate"},
                             ).status_code,
                             400,
                             "Re-accepting the removed candidate is rejected without writing"
@@ -21561,10 +21702,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         )
                         denied = self.client.post(
                             candidate_deny_url,
-                            {
-                                "path": "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
-                                "candidate": "Probe second candidate",
-                            },
+                            {"selection": "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md" + "#Probe second candidate"},
                         )
                         self.assertEqual(denied.status_code, 302)
                         self.assertEqual(
@@ -21614,21 +21752,15 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertEqual(
                             self.client.post(
                                 candidate_deny_url,
-                                {
-                                    "path": "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md",
-                                    "candidate": "Probe second candidate",
-                                },
+                                {"selection": "roadmap/dashboard-usability/memory-and-candidate-priorities/candidates.md" + "#Probe second candidate"},
                             ).status_code,
                             400,
-                            "Denying a candidate the file no longer holds is rejected.",
+                            "Denying a candidate the page no longer shows is rejected.",
                         )
                         self.assertEqual(
                             self.client.post(
                                 candidate_accept_url,
-                                {
-                                    "path": "STEERING.md",
-                                    "candidate": "Delivered probe candidate",
-                                },
+                                {"selection": "STEERING.md#Delivered probe candidate"},
                             ).status_code,
                             400,
                             "An accept outside the displayed candidates.md files is rejected.",
@@ -21636,7 +21768,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertEqual(
                             self.client.post(
                                 candidate_deny_url,
-                                {"path": "../outside.md", "candidate": "x"},
+                                {"selection": "../outside.md#x"},
                             ).status_code,
                             400,
                             "A denial outside the working repository is rejected.",
@@ -23036,6 +23168,471 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 opencode_server, "opencode_service_path", return_value=server.servicePath
             ):
                 with override_settings(WORKING_REPO=working_repo, DASHBOARD_ENABLED=True):
+                    today = timezone.localtime(timezone.now()).date().isoformat()
+                    probe_rules = {
+                        "probe-rule.md": 1,
+                        "probe-second-rule.md": 3,
+                        "probe-third-rule.md": 2,
+                    }
+                    for rule_name, strictness in probe_rules.items():
+                        (working_repo / "rules" / rule_name).write_text(
+                            f"## Strictness\n{strictness}\n\n## Scope\nrepo wide\n\n"
+                            f"## Description\nProbe: the {rule_name[:-3]} rule.\n\n"
+                            "## Context\n- probe goal\n"
+                        )
+                    (working_repo / "rules.md").write_text(
+                        "## Rules version log\n"
+                        + "".join(
+                            f"- {today} — {rule_name[:-3]} v1 — probe\n" for rule_name in probe_rules
+                        )
+                    )
+                    subprocess.run(["git", "init", "--quiet", str(working_repo)], check=True)
+                    candidates_path = (
+                        "roadmap/dashboard-usability/memory-and-candidate-priorities"
+                        "/candidates.md"
+                    )
+
+                    def shown_order_lists():
+                        view = _DashboardOrderLists()
+                        view.feed(self.client.get(dashboard_url).content.decode())
+                        return view
+
+                    def strictness_of(rule_name):
+                        return re.search(
+                            r"## Strictness\n(\d+)", (working_repo / "rules" / rule_name).read_text()
+                        ).group(1)
+
+                    def rules_check():
+                        return subprocess.run(
+                            [sys.executable, str(working_repo / RULES_CHECK_SCRIPT)],
+                            cwd=working_repo,
+                            capture_output=True,
+                            text=True,
+                        )
+
+                    listed = shown_order_lists()
+                    rule_list, *candidate_lists = listed.lists
+                    rule_rows = rule_list["rows"]
+                    self.assertEqual(
+                        [(row["key"], row["rank"]) for row in rule_rows],
+                        [
+                            ("rules/probe-second-rule.md", "3"),
+                            ("rules/probe-third-rule.md", "2"),
+                            ("rules/probe-rule.md", "1"),
+                        ],
+                        "The improving page lists the rules by strictness, the highest first,"
+                        " each showing the strictness its position gives.",
+                    )
+                    self.assertNotEqual(
+                        rule_rows[0]["color"],
+                        rule_rows[-1]["color"],
+                        "The rules are colored by priority, like the planning board's goals.",
+                    )
+                    self.assertEqual(
+                        [row["checkboxes"] for row in rule_rows],
+                        [["dashboardPriorityToggle"]] * len(rule_rows),
+                        "Every existing rule keeps its top-priority checkbox.",
+                    )
+                    candidate_rows = next(
+                        candidate_list["rows"]
+                        for candidate_list in candidate_lists
+                        if candidate_list["form"]["fields"]["path"] == candidates_path
+                    )
+                    self.assertEqual(
+                        [(row["key"], row["checkboxes"]) for row in candidate_rows],
+                        [
+                            ("Probe first candidate", ["dashboardCandidateSelect"]),
+                            ("Probe second candidate", ["dashboardCandidateSelect"]),
+                        ],
+                        "Every rule candidate carries a selection checkbox and no top-priority"
+                        " checkbox.",
+                    )
+                    self.assertTrue(
+                        all(
+                            row["draggable"]
+                            for order_list in listed.lists
+                            for row in order_list["rows"]
+                        ),
+                        "Every rule and every rule candidate drags into a new position.",
+                    )
+                    listed_sections = _DashboardSections()
+                    listed_sections.feed(self.client.get(dashboard_url).content.decode())
+                    improving_text = "".join(listed_sections.sections["memory"]["text"])
+                    self.assertLess(
+                        improving_text.index("Rules"),
+                        improving_text.index("Rule candidates"),
+                        "The improving page leads with the rules, the rule candidates beneath"
+                        " them.",
+                    )
+
+                    rule_order = rule_list["form"]
+                    self.assertEqual(rule_order["action"], reverse("MMM:saveRuleOrder"))
+                    dragged_rule = self.client.post(
+                        rule_order["action"],
+                        {
+                            **rule_order["fields"],
+                            "order": "rules/probe-rule.md\nrules/probe-second-rule.md"
+                            "\nrules/probe-third-rule.md",
+                        },
+                    )
+                    self.assertEqual(
+                        dragged_rule["Location"],
+                        dashboard_url + "#memory",
+                        "A dropped rule saves its order and lands back on the improving page.",
+                    )
+                    self.assertEqual(
+                        {rule_name: strictness_of(rule_name) for rule_name in probe_rules},
+                        {
+                            "probe-rule.md": "3",
+                            "probe-second-rule.md": "2",
+                            "probe-third-rule.md": "1",
+                        },
+                        "After the drop every rule's strictness matches its new position,"
+                        " the top rule the highest.",
+                    )
+                    self.assertEqual(
+                        (working_repo / "rules.md").read_text(),
+                        "## Rules version log\n"
+                        + "".join(
+                            f"- {today} — {rule_name[:-3]} v1 — probe\n" for rule_name in probe_rules
+                        )
+                        + f"- {today} — probe-rule v2 — strictness 1 to 3 after reordering the"
+                        " rules on the improving page\n"
+                        + f"- {today} — probe-second-rule v2 — strictness 3 to 2 after"
+                        " reordering the rules on the improving page\n"
+                        + f"- {today} — probe-third-rule v2 — strictness 2 to 1 after"
+                        " reordering the rules on the improving page\n",
+                        "Each rule whose strictness changed gets its next version logged.",
+                    )
+                    checked = rules_check()
+                    self.assertEqual(
+                        checked.returncode,
+                        0,
+                        "The rules check still passes after the reorder:" + checked.stdout + checked.stderr,
+                    )
+                    reordered = shown_order_lists()
+                    self.assertEqual(
+                        [row["key"] for row in reordered.lists[0]["rows"]],
+                        [
+                            "rules/probe-rule.md",
+                            "rules/probe-second-rule.md",
+                            "rules/probe-third-rule.md",
+                        ],
+                        "The reloaded improving page keeps the rules where they were dropped.",
+                    )
+                    self.assertEqual(
+                        self.client.post(
+                            rule_order["action"],
+                            {**rule_order["fields"], "order": "rules/probe-rule.md\nrules/no-such-rule.md"},
+                        ).status_code,
+                        400,
+                        "An order naming a rule the rules directory does not hold is refused.",
+                    )
+                    self.assertEqual(strictness_of("probe-rule.md"), "3", "A refused order changes nothing.")
+
+                    edited_rule = self.client.post(
+                        reverse("MMM:saveFile"),
+                        {
+                            "path": "rules/probe-rule.md",
+                            "content": (working_repo / "rules" / "probe-rule.md").read_text().replace(
+                                "Probe: the probe-rule rule.",
+                                "Probe: the probe-rule rule, edited in the pane.",
+                            ),
+                        },
+                    )
+                    self.assertEqual(
+                        edited_rule["Location"],
+                        dashboard_url + "?saved=rules/probe-rule.md#memory",
+                        "A rule edited from the improving page saves and lands back on it.",
+                    )
+                    reopened = _DashboardMindmapDetails("dashboardEntryDetails")
+                    reopened.feed(self.client.get(edited_rule["Location"]).content.decode())
+                    self.assertIn(
+                        "edited in the pane",
+                        reopened.details["rules/probe-rule.md"]["content"],
+                        "The rule's editor opens the saved edit.",
+                    )
+
+                    candidate_order = next(
+                        candidate_list["form"]
+                        for candidate_list in reordered.lists[1:]
+                        if candidate_list["form"]["fields"]["path"] == candidates_path
+                    )
+                    self.assertEqual(
+                        candidate_order["action"],
+                        reverse("MMM:saveCandidateOrder"),
+                        "Each candidates.md's list posts its order with its own path.",
+                    )
+                    dragged_candidate = self.client.post(
+                        candidate_order["action"],
+                        {
+                            **candidate_order["fields"],
+                            "order": "Probe second candidate\nProbe first candidate",
+                        },
+                    )
+                    self.assertEqual(
+                        dragged_candidate["Location"],
+                        dashboard_url + "#memory",
+                        "A dropped rule candidate saves its order and lands back on the"
+                        " improving page.",
+                    )
+                    self.assertEqual(
+                        (working_repo / candidates_path).read_text(),
+                        "# memory-and-candidate-priorities candidates\n\n"
+                        "## Probe second candidate\n"
+                        "- Pattern: probe pattern two.\n"
+                        "- Evidence: PR 41.\n\n"
+                        "## Probe first candidate\n"
+                        "- Pattern: probe pattern one.\n"
+                        "- Evidence: PR 40.\n",
+                        "The drop reorders the candidate sections in their own candidates.md.",
+                    )
+                    reordered_candidates = shown_order_lists()
+                    self.assertEqual(
+                        [
+                            row["key"]
+                            for candidate_list in reordered_candidates.lists[1:]
+                            for row in candidate_list["rows"]
+                            if candidate_list["form"]["fields"]["path"] == candidates_path
+                        ],
+                        ["Probe second candidate", "Probe first candidate"],
+                        "The reloaded improving page keeps the candidates where they were dropped.",
+                    )
+                    self.assertEqual(
+                        self.client.post(
+                            candidate_order["action"],
+                            {**candidate_order["fields"], "order": "Probe second candidate\nNo such candidate"},
+                        ).status_code,
+                        400,
+                        "An order naming a candidate the file does not hold is refused.",
+                    )
+
+                    def shown_candidates():
+                        view = _DashboardImprovingPrompts()
+                        view.feed(self.client.get(dashboard_url).content.decode())
+                        return view
+
+                    candidates_file = working_repo / candidates_path
+                    candidates_file.write_text(
+                        candidates_file.read_text()
+                        + "\n## Probe third candidate\n"
+                        "- Pattern: probe pattern three.\n"
+                        "- Evidence: PR 42.\n\n"
+                        "## Probe rule\n"
+                        "- Pattern: collides with the existing probe rule.\n\n"
+                        "## Probe empty candidate\n"
+                    )
+                    rule_names_before = sorted(path.name for path in (working_repo / "rules").glob("*.md"))
+                    version_log_before = (working_repo / "rules.md").read_text()
+                    unjudged = shown_candidates()
+                    self.assertEqual(
+                        [
+                            (decision["action"], decision["selection"], decision["button"])
+                            for decision in unjudged.candidateDecisions
+                        ],
+                        [
+                            (reverse("MMM:acceptCandidate"), "", "Accept selected"),
+                            (reverse("MMM:denyCandidate"), "", "Deny selected"),
+                        ],
+                        "The improving page offers one accept action and one deny action for"
+                        " the selected rule candidates, not a pair per candidate.",
+                    )
+                    self.assertTrue(
+                        all(decision["disabled"] for decision in unjudged.candidateDecisions),
+                        "With nothing selected both actions are unavailable.",
+                    )
+                    for decision in unjudged.candidateDecisions:
+                        self.assertIn(
+                            "Select at least one rule candidate",
+                            decision["buttonTitle"],
+                            "An unavailable action explains that a candidate must be selected first.",
+                        )
+                    candidate_lists = _DashboardCandidateLists()
+                    candidate_lists.feed(self.client.get(dashboard_url).content.decode())
+                    self.assertEqual(
+                        [
+                            candidate["forms"]
+                            for candidate in candidate_lists.lists[candidates_path]
+                        ],
+                        [[(send_prompt_url, "Start prompt")]] * 5,
+                        "Every rule candidate keeps its own start-prompt button and no"
+                        " accept or deny button of its own.",
+                    )
+                    self.assertEqual(
+                        set(unjudged.candidateSelections),
+                        {f"{candidates_path}#{title}" for title in (
+                            "Probe second candidate",
+                            "Probe first candidate",
+                            "Probe third candidate",
+                            "Probe rule",
+                            "Probe empty candidate",
+                        )}
+                        | {"done/dashboard-usability/candidates.md#Delivered probe candidate"},
+                        "Each rule candidate's checkbox selects it by its file and name,"
+                        " the delivered one included.",
+                    )
+                    for refused_selection in ("", candidates_path + "#No such candidate"):
+                        self.assertEqual(
+                            self.client.post(
+                                reverse("MMM:acceptCandidate"), {"selection": refused_selection}
+                            ).status_code,
+                            400,
+                            "An accept that selects nothing the page shows is refused.",
+                        )
+                    self.assertEqual(server.capturedPosts, [], "A refused selection prompts no one.")
+
+                    accept_form, deny_form = unjudged.candidateDecisions
+                    accepted = self.client.post(
+                        accept_form["action"],
+                        {"selection": "\n".join(
+                            f"{candidates_path}#{title}"
+                            for title in (
+                                "Probe second candidate",
+                                "Probe third candidate",
+                                "Probe rule",
+                                "Probe empty candidate",
+                            )
+                        )},
+                    )
+                    self.assertEqual(
+                        accepted["Location"],
+                        dashboard_url + "?prompted=ses_promptprobe#sessions",
+                        "Accepting a selection that holds candidates the page cannot resolve"
+                        " lands on the operational page naming the session it started.",
+                    )
+                    for rule_name, strictness in (
+                        ("probe-second-candidate.md", "5"),
+                        ("probe-third-candidate.md", "3"),
+                    ):
+                        self.assertTrue(
+                            (working_repo / "rules" / rule_name).read_text().startswith(
+                                f"## Strictness\n{strictness}\n\n"
+                            ),
+                            f"Accepting {rule_name} gives the new rule the strictness that"
+                            " matches the candidate's position in its candidates list.",
+                        )
+                    self.assertEqual(
+                        sorted(path.name for path in (working_repo / "rules").glob("*.md")),
+                        sorted(rule_names_before + ["probe-second-candidate.md", "probe-third-candidate.md"]),
+                        "Every candidate the page could accept became a rule; the others did not.",
+                    )
+                    self.assertEqual(
+                        (working_repo / "rules.md").read_text(),
+                        version_log_before
+                        + f"- {today} — probe-second-candidate v1 — promoted from {candidates_path}\n"
+                        + f"- {today} — probe-third-candidate v1 — promoted from {candidates_path}\n",
+                        "Each accepted candidate gets its version-log entry; a refused one gets none.",
+                    )
+                    self.assertEqual(
+                        rules_check().returncode,
+                        0,
+                        "The rules check still passes after the accept:" + rules_check().stdout,
+                    )
+                    self.assertEqual(
+                        candidates_file.read_text(),
+                        "# memory-and-candidate-priorities candidates\n\n"
+                        "## Probe first candidate\n"
+                        "- Pattern: probe pattern one.\n"
+                        "- Evidence: PR 40.\n\n"
+                        "## Probe rule\n"
+                        "- Pattern: collides with the existing probe rule.\n\n"
+                        "## Probe empty candidate\n",
+                        "The accepted candidates leave their candidates.md; the refused ones stay.",
+                    )
+                    self.assertEqual(
+                        [(post["endpoint"], post["body"].get("title")) for post in server.capturedPosts],
+                        [
+                            ("create", "Rule candidate: Probe rule"),
+                            ("prompt", None),
+                            ("create", "Rule candidate: Probe empty candidate"),
+                            ("prompt", None),
+                        ],
+                        "No agent starts for the accepted candidates; each candidate the accept"
+                        " could not complete starts one prompt.",
+                    )
+                    for prompt_post, body, problem in zip(
+                        (server.capturedPosts[1], server.capturedPosts[3]),
+                        ("collides with the existing probe rule", "Resolve the rule candidate 'Probe empty candidate'"),
+                        ("rules/probe-rule.md already exists", "description must not be empty"),
+                    ):
+                        delivered = prompt_post["body"]["text"]
+                        self.assertIn(candidates_path, delivered, "The prompt carries the candidate's path.")
+                        self.assertIn(problem, delivered, "The prompt carries why the page could not complete the action.")
+                        self.assertIn(body, delivered, "The prompt carries the candidate's text.")
+                        self.assertIn(
+                            "The admin chose to have this rule candidate accepted from the"
+                            " improving page, which failed",
+                            delivered,
+                            "The prompt carries the choice the admin made for the candidate.",
+                        )
+
+                    judged = shown_candidates()
+                    self.assertEqual(
+                        [
+                            (decision["action"], decision["button"])
+                            for decision in judged.candidateDecisions
+                        ],
+                        [
+                            (reverse("MMM:acceptCandidate"), "Accept selected"),
+                            (reverse("MMM:denyCandidate"), "Deny selected"),
+                        ],
+                        "After the reload the improving page still offers the two actions.",
+                    )
+                    denied = self.client.post(
+                        judged.candidateDecisions[1]["action"],
+                        {"selection": "\n".join(
+                            f"{candidates_path}#{title}"
+                            for title in ("Probe rule", "Probe empty candidate")
+                        )},
+                    )
+                    self.assertEqual(
+                        denied["Location"],
+                        dashboard_url + "#memory",
+                        "Denying a selection lands back on the improving page.",
+                    )
+                    self.assertEqual(
+                        candidates_file.read_text(),
+                        "# memory-and-candidate-priorities candidates\n\n"
+                        "## Probe first candidate\n"
+                        "- Pattern: probe pattern one.\n"
+                        "- Evidence: PR 40.\n\n",
+                        "The denied candidates leave their candidates.md and the kept one"
+                        " stays byte-identical.",
+                    )
+                    withdrawn = (
+                        "- Denied from the improving board: the proposed rule is not wanted as a rule.\n"
+                    )
+                    self.assertEqual(
+                        (
+                            working_repo / "roadmap" / "dashboard-usability"
+                            / "memory-and-candidate-priorities" / "lessons.md"
+                        ).read_text(),
+                        f"## {today} — withdrawn rule candidate: Probe rule\n"
+                        + withdrawn
+                        + "- Pattern: collides with the existing probe rule.\n"
+                        "- Do not re-propose this rule; a PR showing the pattern again records"
+                        " it as a lesson citing this withdrawal.\n\n"
+                        f"## {today} — withdrawn rule candidate: Probe empty candidate\n"
+                        + withdrawn
+                        + "- Do not re-propose this rule; a PR showing the pattern again records"
+                        " it as a lesson citing this withdrawal.\n",
+                        "Each denied candidate is recorded as a withdrawn rule candidate carrying"
+                        " its own substance, so it is not proposed again.",
+                    )
+                    after_deny = shown_candidates()
+                    self.assertEqual(
+                        set(after_deny.candidateSelections),
+                        {
+                            f"{candidates_path}#Probe first candidate",
+                            "done/dashboard-usability/candidates.md#Delivered probe candidate",
+                        },
+                        "The denied candidates are gone from the improving page and every other"
+                        " still shows.",
+                    )
+                    self.assertEqual(len(server.capturedPosts), 4, "Denying starts no agent.")
+                    memory_paths.add(
+                        "roadmap/dashboard-usability/memory-and-candidate-priorities/lessons.md"
+                    )
                     self.client.post(
                         capture_idea_url,
                         {
@@ -23060,36 +23657,25 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     )
                     self.assertEqual(
                         len(prompts_view.criticForms),
-                        2,
-                        "The critic bar renders its selection form and its all-files form.",
+                        1,
+                        "The critic bar renders one review button.",
                     )
-                    selection_form, all_form = prompts_view.criticForms
-                    self.assertEqual(
-                        selection_form,
-                        {
-                            "selected": True,
-                            "action": ask_critic_url,
-                            "paths": "",
-                            "button": "Ask the critic about the selected",
-                            "buttonTitle": "Select at least one memory file first.",
-                            "disabled": True,
-                        },
-                        "The selection form posts the checked paths to the critic endpoint,"
-                        " its button visibly blocked with its reason until a file is"
-                        " selected.",
-                    )
-                    self.assertEqual(all_form["selected"], False)
+                    all_form = prompts_view.criticForms[0]
                     self.assertEqual(all_form["action"], ask_critic_url)
-                    self.assertFalse(all_form["disabled"])
+                    self.assertFalse(
+                        all_form["disabled"],
+                        "With nothing selected the review button still acts.",
+                    )
                     self.assertEqual(
                         all_form["button"],
                         "Ask the critic about all memory files",
+                        "With nothing selected the button says it reviews all files.",
                     )
                     self.assertEqual(
                         set(all_form["paths"].split(",")),
                         memory_paths,
-                        "The all-files form hands every memory file the page shows to the"
-                        " critic at one click.",
+                        "With nothing selected the button hands every memory file the"
+                        " page shows to the critic.",
                     )
 
                     asked_all = self.client.post(ask_critic_url, {"paths": all_form["paths"]})
@@ -23136,18 +23722,13 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     )
                     self.assertEqual(asked_selected.status_code, 302)
                     delivered_selected = server.capturedPosts[-1]["body"]["text"]
-                    self.assertIn(
-                        "done/dashboard-usability/lessons.md",
-                        delivered_selected,
-                    )
-                    self.assertIn(
-                        "roadmap/second-area/second-leaf/scratchpad.md",
-                        delivered_selected,
-                    )
-                    self.assertNotIn(
-                        "roadmap/dashboard-usability/lessons.md",
-                        delivered_selected,
-                        "A selection review names only the selected memory files.",
+                    self.assertEqual(
+                        {path for path in memory_paths if f"- {path}\n" in delivered_selected + "\n"},
+                        {
+                            "done/dashboard-usability/lessons.md",
+                            "roadmap/second-area/second-leaf/scratchpad.md",
+                        },
+                        "A selection review names exactly the selected memory files.",
                     )
 
                     self.assertEqual(
@@ -23244,6 +23825,219 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         "The new session receives the conversion prompt as its text, the"
                         " prompt endpoint's usual trimming of surrounding whitespace"
                         " aside.",
+                    )
+                    converting_view = _DashboardImprovingPrompts()
+                    converting_view.feed(self.client.get(dashboard_url).content.decode())
+                    converting = converting_view.ideaConverts[0]
+                    self.assertEqual(
+                        converting["converting"],
+                        "Being turned into a goal by Idea: Probe: convert this idea into a"
+                        " goal.",
+                        "Once its conversion starts, the idea stays listed naming the"
+                        " session that is turning it into a goal.",
+                    )
+                    self.assertTrue(
+                        converting["convertDisabled"],
+                        "An idea under conversion cannot be started a second time.",
+                    )
+                    self.assertEqual(
+                        converting["buttonTitle"],
+                        "A running session is already turning this idea into a goal.",
+                        "The blocked convert control says why it is blocked.",
+                    )
+
+                    self.assertEqual(
+                        {
+                            prompts_view.entryDetails[key]["kind"]
+                            for key in prompts_view.entryRows
+                        },
+                        {"file", "candidate", "idea"},
+                        "Ideas, rule candidates, and memory ladder files all render as"
+                        " compact entry rows.",
+                    )
+                    improving_text = " ".join("".join(prompts_view.text).split())
+                    for key in prompts_view.entryRows:
+                        detail = prompts_view.entryDetails[key]
+                        editable_text = detail.get("content") or detail.get("text") or detail.get("prose") or ""
+                        for line in editable_text.splitlines():
+                            if len(line.strip()) > 20 and not line.startswith("## "):
+                                self.assertNotIn(
+                                    " ".join(line.split()),
+                                    improving_text,
+                                    f"The improving page lays out no entry's body — {key}"
+                                    " shows its title and path only.",
+                                )
+                    self.assertEqual(
+                        {
+                            kind: set(form["fields"])
+                            for kind, form in prompts_view.paneForms.items()
+                        },
+                        {
+                            "file": {"path", "content"},
+                            "candidate": {"path", "candidate", "text"},
+                            "idea": {"idea", "page", "title", "prose"},
+                        },
+                        "The one detail pane holds a save form for each entry kind.",
+                    )
+
+                    def save_through_pane(key, edit):
+                        detail = prompts_view.entryDetails[key]
+                        form = prompts_view.paneForms[detail["kind"]]
+                        opened = {
+                            "file": {"path": detail["path"], "content": detail.get("content")},
+                            "candidate": {
+                                "path": detail["path"],
+                                "candidate": detail["name"],
+                                "text": detail.get("text"),
+                            },
+                            "idea": {
+                                "idea": detail["name"],
+                                "title": detail["name"],
+                                "prose": detail.get("prose"),
+                            },
+                        }[detail["kind"]]
+                        return self.client.post(
+                            form["action"], {**form["fields"], **opened, **edit(opened)}
+                        )
+
+                    idea_key = next(
+                        key
+                        for key in prompts_view.entryRows
+                        if prompts_view.entryDetails[key]["name"]
+                        == "Probe: convert this idea into a goal."
+                    )
+                    candidate_key = (
+                        "roadmap/dashboard-usability/memory-and-candidate-priorities"
+                        "/candidates.md#Probe first candidate"
+                    )
+                    memory_key = "roadmap/second-area/second-leaf/scratchpad.md"
+                    for key in (idea_key, candidate_key, memory_key):
+                        self.assertIn(key, prompts_view.entryRows)
+                    saved_idea = save_through_pane(
+                        idea_key, lambda opened: {"prose": "Edited in the detail pane."}
+                    )
+                    saved_candidate = save_through_pane(
+                        candidate_key,
+                        lambda opened: {
+                            "text": opened["text"].replace(
+                                "probe pattern one", "probe pattern one, edited in the pane"
+                            )
+                        },
+                    )
+                    saved_memory = save_through_pane(
+                        memory_key,
+                        lambda opened: {
+                            "content": opened["content"] + "- Probe: edited in the detail pane.\n"
+                        },
+                    )
+                    self.assertEqual(
+                        [saved_idea.status_code, saved_candidate.status_code, saved_memory.status_code],
+                        [302, 302, 302],
+                    )
+                    self.assertEqual(
+                        saved_memory["Location"],
+                        dashboard_url + "?saved=" + memory_key + "#memory",
+                        "A memory file save lands back on the improving page, naming the"
+                        " file so its row reopens in the pane.",
+                    )
+                    self.assertIn(
+                        "## Probe: convert this idea into a goal.\nEdited in the detail pane.",
+                        (working_repo / "roadmap" / "ideas.md").read_text(),
+                    )
+                    self.assertIn(
+                        "probe pattern one, edited in the pane",
+                        (
+                            working_repo / "roadmap" / "dashboard-usability"
+                            / "memory-and-candidate-priorities" / "candidates.md"
+                        ).read_text(),
+                    )
+                    self.assertTrue(
+                        (working_repo / memory_key).read_text().endswith(
+                            "- Probe: edited in the detail pane.\n"
+                        )
+                    )
+                    reopened = _DashboardImprovingPrompts()
+                    reopened.feed(self.client.get(dashboard_url).content.decode())
+                    self.assertEqual(
+                        reopened.entryDetails[idea_key]["prose"],
+                        "Edited in the detail pane.",
+                        "After the save, the idea's row opens the edited prose.",
+                    )
+
+                    for extra_idea in (
+                        "Probe: kept neighbour.",
+                        "Probe: doomed middle idea.",
+                        "Probe: kept last idea.",
+                    ):
+                        self.client.post(capture_idea_url, {"idea": extra_idea})
+                    ideas_file = working_repo / "roadmap" / "ideas.md"
+                    before_removal = ideas_file.read_text()
+                    removal_view = _DashboardImprovingPrompts()
+                    removal_view.feed(self.client.get(dashboard_url).content.decode())
+                    doomed = next(
+                        idea
+                        for idea in removal_view.ideaConverts
+                        if idea["title"] == "Probe: doomed middle idea."
+                    )
+                    self.assertEqual(doomed["remove"]["button"], "Remove idea")
+                    removed = self.client.post(doomed["remove"]["action"], doomed["remove"]["fields"])
+                    self.assertEqual(
+                        removed["Location"],
+                        dashboard_url + "#memory",
+                        "Removing an idea returns to the improving page.",
+                    )
+                    self.assertEqual(
+                        ideas_file.read_text(),
+                        "## ".join(
+                            section
+                            for section in before_removal.split("## ")
+                            if not section.startswith("Probe: doomed middle idea.\n")
+                        ),
+                        "Removing the middle idea deletes its whole entry and leaves"
+                        " every other entry byte-identical.",
+                    )
+                    kept_titles = [
+                        "Probe: convert this idea into a goal.",
+                        "Probe: kept neighbour.",
+                        "Probe: kept last idea.",
+                    ]
+                    after_removal = _DashboardImprovingPrompts()
+                    after_removal.feed(self.client.get(dashboard_url).content.decode())
+                    self.assertEqual(
+                        [idea["title"] for idea in after_removal.ideaConverts],
+                        kept_titles,
+                        "The improving page lists every remaining idea and no trace of"
+                        " the removed one.",
+                    )
+                    refused = self.client.post(
+                        doomed["remove"]["action"],
+                        {**doomed["remove"]["fields"], "idea": "Probe: no such idea."},
+                    )
+                    self.assertEqual(
+                        refused.status_code,
+                        400,
+                        "Removing an idea the file does not hold is refused.",
+                    )
+                    self.assertEqual(
+                        ideas_file.read_text().count("## "),
+                        len(kept_titles),
+                        "A refused removal writes nothing.",
+                    )
+
+                    ideas_file.write_text(
+                        "## ".join(
+                            section
+                            for section in ideas_file.read_text().split("## ")
+                            if not section.startswith("Probe: convert this idea into a goal.\n")
+                        )
+                    )
+                    converted_view = _DashboardImprovingPrompts()
+                    converted_view.feed(self.client.get(dashboard_url).content.decode())
+                    self.assertEqual(
+                        [idea["title"] for idea in converted_view.ideaConverts],
+                        kept_titles[1:],
+                        "Once its entry leaves roadmap/ideas.md the converted idea is"
+                        " gone from the improving page and every other idea still shows.",
                     )
 
 
@@ -23763,9 +24557,10 @@ class UserIdeaEndToEndTests(BattleBoardFixture):
             working_repo = Path(scratch) / "working-repo"
             working_repo.mkdir()
             with override_settings(WORKING_REPO=working_repo, DASHBOARD_ENABLED=True):
-                self.client.force_login(
-                    _linked_account(self.human, "human.player", "human.player@gmail.com")
+                human_account = _linked_account(
+                    self.human, "human.player", "human.player@gmail.com"
                 )
+                self.client.force_login(human_account)
                 self.client.post(
                     capture_url,
                     {
@@ -23789,8 +24584,8 @@ class UserIdeaEndToEndTests(BattleBoardFixture):
                 ):
                     self.assertIn(
                         carried_context,
-                        admin_side_idea["body"],
-                        "The improving page shows the player's idea with its recorded context.",
+                        admin_side_idea["context"],
+                        "The improving page opens the player's idea with its recorded context.",
                     )
                 improving_page = self.client.get(dashboard_url).content.decode()
                 self.assertIn(f'action="{edit_url}"', improving_page)
@@ -23829,4 +24624,33 @@ class UserIdeaEndToEndTests(BattleBoardFixture):
                 self.assertEqual(
                     edited_view.ideas[0]["title"],
                     "User idea: Lane spacing crowds the second card.",
+                )
+
+                remove_url = reverse("MMM:removeUserIdea")
+                removal = {
+                    "idea": "User idea: Lane spacing crowds the second card.",
+                    "page": f"{dashboard_url}#memory",
+                }
+                self.client.force_login(
+                    _linked_account(self.bot, "bot.player", "bot.player@gmail.com")
+                )
+                self.assertEqual(
+                    self.client.post(remove_url, removal).status_code,
+                    403,
+                    "Another player's remove control does not remove the idea.",
+                )
+                self.assertIn(
+                    removal["idea"],
+                    (working_repo / "roadmap" / "ideas.md").read_text(),
+                )
+                self.client.force_login(human_account)
+                self.assertEqual(
+                    self.client.post(remove_url, removal)["Location"],
+                    f"{dashboard_url}#memory",
+                    "The player who wrote an idea removes it and returns to the"
+                    " improving page.",
+                )
+                self.assertNotIn(
+                    removal["idea"],
+                    (working_repo / "roadmap" / "ideas.md").read_text(),
                 )

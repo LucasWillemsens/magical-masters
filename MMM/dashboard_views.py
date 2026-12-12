@@ -20,6 +20,8 @@ def dashboard(request):
         return blocked
     displayed = dashboard_data.displayed_files()
     candidate_files = dashboard_data.candidate_files()
+    for file in candidate_files:
+        dashboard_data.priority_colors(file["candidates"])
     mindmap = dashboard_data.mindmap()
     planning_priorities = dashboard_data.planning_priorities()
     show_all_sessions = request.GET.get("sessions", "") == "all"
@@ -51,6 +53,11 @@ def dashboard(request):
         for session in item["sessions"]:
             session["url"] = reverse("MMM:sessionHistory", args=[session["id"]])
     rules = dashboard_data.rules_files()
+    dashboard_data.priority_colors([rule for rule in rules if rule["strictness"] is not None])
+    ideas = dashboard_data.ideas()
+    running_sessions_by_title = {session["title"]: session for session in running_sessions or []}
+    for idea in ideas:
+        idea["conversionSession"] = running_sessions_by_title.get(idea["sessionTitle"])
     steering_content = dashboard_data.steering_content()
     overview_candidates = [
         {"title": candidate["title"], "path": file["path"]}
@@ -80,8 +87,15 @@ def dashboard(request):
         "memoryFiles": dashboard_data.unplaced_memory_files(),
         "doneItems": done_items,
         "candidateFiles": candidate_files,
-        "ideas": dashboard_data.ideas(),
+        "ideas": ideas,
+        "entryDetailsJson": _json_script_payload(
+            dashboard_data.entry_details(
+                dashboard_data.memory_files(), rules, done_items, candidate_files, ideas
+            )
+        ),
         "overviewCandidates": overview_candidates,
+        "ruleOrderUrl": reverse("MMM:saveRuleOrder"),
+        "candidateOrderUrl": reverse("MMM:saveCandidateOrder"),
         "wipGoals": dashboard_data.wip_goals(mindmap),
         "planningPriorities": planning_priorities,
         "recentMemoryEntries": dashboard_data.recent_memory_entries(),
@@ -122,6 +136,7 @@ def dashboard(request):
         "saveSteeringUrl": reverse("MMM:saveSteering"),
         "captureIdeaUrl": reverse("MMM:captureIdea"),
         "saveIdeaUrl": reverse("MMM:saveUserIdea"),
+        "removeIdeaUrl": reverse("MMM:removeUserIdea"),
         "saveCandidateTextUrl": reverse("MMM:saveCandidateText"),
         "acceptCandidateUrl": reverse("MMM:acceptCandidate"),
         "denyCandidateUrl": reverse("MMM:denyCandidate"),
@@ -188,13 +203,12 @@ def acceptCandidate(request):
     if request.method != "POST":
         return redirect(reverse("MMM:dashboard"))
     try:
-        rule_path = dashboard_data.accept_candidate(
-            request.POST.get("path", ""),
-            request.POST.get("candidate", ""),
+        rule_paths, refused = dashboard_data.accept_candidates(
+            request.POST.get("selection", "")
         )
     except ValueError as error:
         return HttpResponseBadRequest(str(error))
-    return redirect(f"{reverse('MMM:dashboard')}?saved={quote(rule_path)}#rules")
+    return _candidates_resolved(rule_paths[-1], refused)
 
 
 def denyCandidate(request):
@@ -204,13 +218,20 @@ def denyCandidate(request):
     if request.method != "POST":
         return redirect(reverse("MMM:dashboard"))
     try:
-        dashboard_data.deny_candidate(
-            request.POST.get("path", ""),
-            request.POST.get("candidate", ""),
-        )
+        refused = dashboard_data.deny_candidates(request.POST.get("selection", ""))
     except ValueError as error:
         return HttpResponseBadRequest(str(error))
-    return redirect(reverse("MMM:dashboard") + "#memory")
+    return _candidates_resolved("", refused)
+
+
+def _candidates_resolved(saved_path, refused):
+    dashboard_url = reverse("MMM:dashboard")
+    for candidate in refused:
+        outcome = _sent_prompt_query(candidate["prompt"], "", "", candidate["title"])
+    if refused:
+        return redirect(f"{dashboard_url}?{outcome}#sessions")
+    saved_query = f"?saved={quote(saved_path)}" if saved_path else ""
+    return redirect(f"{dashboard_url}{saved_query}#memory")
 
 
 def togglePlanningPriority(request):
@@ -230,9 +251,38 @@ def togglePlanningPriority(request):
     except ValueError as error:
         return HttpResponseBadRequest(str(error))
     section = request.POST.get("from", "")
-    if section not in ("rules", "memory", "priorities"):
-        section = "memory" if candidate_title else "rules"
+    if section not in ("memory", "priorities"):
+        section = "memory"
     return redirect(reverse("MMM:dashboard") + "#" + section)
+
+
+def saveRuleOrder(request):
+    blocked = _dashboard_gate(request)
+    if blocked:
+        return blocked
+    if request.method != "POST":
+        return redirect(reverse("MMM:dashboard"))
+    try:
+        dashboard_data.save_rule_order(request.POST.get("order", ""))
+    except ValueError as error:
+        return HttpResponseBadRequest(str(error))
+    return redirect(reverse("MMM:dashboard") + "#memory")
+
+
+def saveCandidateOrder(request):
+    blocked = _dashboard_gate(request)
+    if blocked:
+        return blocked
+    if request.method != "POST":
+        return redirect(reverse("MMM:dashboard"))
+    try:
+        dashboard_data.save_candidate_order(
+            request.POST.get("path", ""),
+            request.POST.get("order", ""),
+        )
+    except ValueError as error:
+        return HttpResponseBadRequest(str(error))
+    return redirect(reverse("MMM:dashboard") + "#memory")
 
 
 def saveGoalOrder(request):
@@ -336,13 +386,19 @@ def askCritic(request):
 
 
 def _deliver_prompt(prompt_text, session_id="", agent="", title=""):
+    sent = _sent_prompt_query(prompt_text, session_id, agent, title)
+    return redirect(f"{reverse('MMM:dashboard')}?{sent}#sessions")
+
+
+def _sent_prompt_query(prompt_text, session_id="", agent="", title=""):
+    """The query naming the session the prompt reached, or the error that stopped it."""
     try:
         sent_session_id = opencode_server.send_prompt(prompt_text, session_id, agent, title)
     except urllib.error.HTTPError:
-        return redirect(reverse("MMM:dashboard") + "?promptError=rejected#sessions")
+        return "promptError=rejected"
     except (OSError, ValueError, KeyError, TypeError):
-        return redirect(reverse("MMM:dashboard") + "?promptError=unreachable#sessions")
-    return redirect(f"{reverse('MMM:dashboard')}?prompted={quote(sent_session_id)}#sessions")
+        return "promptError=unreachable"
+    return f"prompted={quote(sent_session_id)}"
 
 
 def mergePullRequest(request):
