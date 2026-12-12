@@ -23,3 +23,5 @@ Then open http://127.0.0.1:8000/ for the band site and http://127.0.0.1:8000/MMM
 ## Scaffolding
 
 Roadmap, rules, and agent tooling live in the separate [authentic-software-engineering-platform](https://github.com/LucasWillemsens/authentic-software-engineering-platform) repository, checked out beside this one (`../authentic-software-engineering-platform`). The game runs without it; the orchestration dashboard reads it from there, or from `MMM_WORKING_REPO` when set, and shows empty sections when it is absent.
+
+<!-- VPS PR-environment check; this PR is closed unmerged. -->
