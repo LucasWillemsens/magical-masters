@@ -17,7 +17,7 @@ from io import StringIO
 from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone as clock_timezone
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 from unittest import mock, skipUnless
 
 import mysite.settings
@@ -27,6 +27,7 @@ from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.management import CommandError, call_command
 from django.db import IntegrityError, transaction
+from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.test import TestCase, override_settings
 from django.conf import settings
 from django.utils import timezone
@@ -11462,173 +11463,244 @@ console.log('backtick debug paragraphs ok');
             _embed_board_drag_modules(harness), 'backtick debug paragraph rehearsal'))
 
 
-class PlayerPageToBoardEndToEndTests(TestCase):
-    """Browser regression walk: open a player page, start and resume a challenge,
-    and keep the board loaded with its required assets and staged action flow."""
+class FeatureParityEndToEndTests(StaticLiveServerTestCase):
+    """The parity checklist of the fresh game, walked through rendered pages:
+    band site and hosted dashboard presence, challenge create/accept, game
+    initialization, draw/play/flip/trust, end turn with the deferred bot
+    turn, deck exhaustion shuffle, specials, win detection and the result
+    page, and play-cookie animations through the Django client; drag/drop and
+    click-to-flip in a real Chromium when Playwright is installed."""
 
-    def setUp(self):
-        self.human = Player.objects.create(name="Human")
-        self.bot = Player.objects.create(name="Bot")
+    LANES = ("Intelligence", "Speed", "Visciousness", "Resolve")
 
-        human_owner = CardOwnerHistory.objects.create(cardOwner=self.human)
-        self.human_cards = [
-            Card.objects.create(title=f"Human-{index}", artSource="", cardType=index % 4)
-            for index in range(4)
-        ]
-        for card in self.human_cards:
-            card.ownerHistory.add(human_owner)
-        self.bot_cards = [
-            Card.objects.create(title=f"Bot-{index}", artSource="", cardType=index % 4)
-            for index in range(4)
-        ]
-        bot_owner = CardOwnerHistory.objects.create(cardOwner=self.bot)
-        for card in self.bot_cards:
-            card.ownerHistory.add(bot_owner)
-
-        self.human_deck = Deck.create(
-            self.human.id,
-            deckTitle="Human walk deck",
-            newDescription="walking a challenge",
-            newDeckCards=self.human_cards,
+    def _player_lane(self, board, lane_name):
+        player_side = board.split('id="playerBoard"', 1)[1].split('class="deckHand', 1)[0]
+        lane = re.split(r'<li class="lane ', player_side)[self.LANES.index(lane_name) + 1]
+        cards_row, trusted_row = lane.split('title="trustedCards"', 1)
+        return (
+            [(self._card_id(card), "faceDown" in card.split('"', 1)[0])
+             for card in cards_row.split('<li class="cardContainer')[1:]],
+            re.findall(r'data-card-id="(\d+)"', trusted_row),
         )
-        self.bot_deck = Deck.create(
-            self.bot.id,
-            deckTitle="Bot walk deck",
-            newDescription="defending the walk",
-            newDeckCards=self.bot_cards,
-        )
+
+    def _card_id(self, card_markup):
+        """Face-up cards carry data-card-id, face-down ones a hidden card_id input."""
+        match = re.search(r'data-card-id="(\d+)"|name="card_id" value="(\d+)"', card_markup.split("</li>", 1)[0])
+        return match and (match.group(1) or match.group(2))
+
+    def _loading_cards(self, board):
+        """(card id, data-source-lane) of every card that flies this render."""
+        return [
+            (self._card_id(card), re.search(r'data-source-lane="(-?\d+)"', card).group(1))
+            for card in board.split('<li class="cardContainer')[1:]
+            if "loading" in card.split('"', 1)[0]
+        ]
+
+    def _hand_card_ids(self, board):
+        hand = board.split('class="hand-scroll"', 1)[1].split('value="end_turn"', 1)[0]
+        return re.findall(r'data-card-id="(\d+)"', hand)
+
+    def _counter(self, board):
+        own_counter = board.split('id="turnLimits"', 1)[1]
+        return tuple(int(n) for n in re.search(r"Deck: (\d+) \| Hand: (\d+)", own_counter).groups())
 
     def _open(self, url):
-        response = self.client.get(url, follow=True)
-        self.assertEqual(response.status_code, 200, f"Navigation failed for {url}")
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200, url)
         html = response.content.decode()
-        scripts = re.findall(r'<script[^>]*src="[^"]*?/static/([a-zA-Z0-9._-]+)"', html)
-        links = re.findall(r'<link[^>]*href="[^"]*?/static/([a-zA-Z0-9._-]+)"', html)
-        referenced = sorted(set(scripts + links))
-        missing = [ref for ref in referenced if finders.find(ref) is None]
+        assets = re.findall(r'(?:src|href)="/static/([^"]+)"', html)
+        self.assertEqual([a for a in assets if finders.find(a) is None], [], url)
+        return html
+
+    def test_parity_checklist_through_pages_and_interactions(self):
+        # Band site at the domain root and the hosted dashboard ship with the game.
+        self.assertIn("Painted Pillars", self._open("/"))
+        for band_page in ("/music/", "/about/", "/contact/"):
+            self._open(band_page)
+        dashboard_url = reverse("MMM:dashboard")
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"HOME": home}), \
+                override_settings(DASHBOARD_ENABLED=True, WORKING_REPO=Path(home)):
+            self.assertRedirects(
+                self.client.get(dashboard_url), f"/accounts/login/?next={dashboard_url}",
+                fetch_redirect_response=False,
+            )
+            self.client.force_login(_verified_account("paintedpillars", ADMIN_ACCOUNT_EMAIL))
+            self.assertEqual(self.client.get(dashboard_url).status_code, 200)
+            self.client.logout()
+
+        # A Resolve-only challenger and a Visciousness-only bot make the game
+        # deterministic whatever the shuffle: the challenger's Resolve special
+        # trusts its flipped card, the bot's Visciousness special finds no
+        # Resolve card to trust and drains the bot.
+        human = Player.objects.create(name="Challenger")
+        bot = Player.objects.create(name="Opponent")
+        human_owner = CardOwnerHistory.objects.create(cardOwner=human)
+        bot_owner = CardOwnerHistory.objects.create(cardOwner=bot)
+        human_cards = []
+        for index in range(3):
+            card = Card.objects.create(title=f"Resolve-{index}", artSource="", cardType=3)
+            card.ownerHistory.add(human_owner)
+            human_cards.append(card)
+            Card.objects.create(title=f"Vicious-{index}", artSource="", cardType=2).ownerHistory.add(bot_owner)
+        Deck.create(human.id, deckTitle="Resolve deck", newDescription="", newDeckCards=human_cards)
+
+        # Challenge create/accept.
+        player_url = reverse("MMM:viewPlayer", args=[human.id])
+        create_url = reverse("MMM:createGame", args=[human.id])
+        self.assertIn(create_url.rstrip("/"), self._open(player_url))
+        form = self._open(create_url)
+        self.assertIn("Initialize new game", form)
+        field = lambda name: next(
+            re.search(r'value="([^"]*)"', tag).group(1)
+            for tag in re.findall(r"<input[^>]*>", form) if f'name="{name}"' in tag
+        )
+        game_id = int(field("newGameIdValue"))
+        response = self.client.post(reverse("MMM:initializeGame"), {
+            "newGameIdValue": game_id,
+            "challenger": human.id,
+            "challengePlayer": bot.id,
+            "startingDeck": field("startingDeck"),
+            "startingCard": field("startingCard"),
+        })
+        game_url = reverse("MMM:viewGameAsPlayer", args=[game_id, human.id])
+        self.assertRedirects(response, game_url)
+        self.assertIn("Shuffle the deck and load board", self._open(game_url))
+        board_url = reverse("MMM:viewBoard", args=[game_id, human.id])
+        action_url = reverse("MMM:boardAction", args=[game_id, human.id])
+        self.assertRedirects(self.client.post(reverse("MMM:confirmChallenge", args=[game_id, human.id])), board_url)
+
+        # Game initialization: starting card trusted in its lane, rest in the deck.
+        board = self._open(board_url)
+        self.assertEqual(self._counter(board), (2, 0))
+        self.assertEqual(len(self._player_lane(board, "Resolve")[1]), 1)
+        self.assertIn(board_url, self._open(player_url))
+
+        # Draw: the drawn card flies from the deck into the hand.
+        board = self.client.post(action_url, {"action": "draw"}).content.decode()
+        self.assertNotIn("Action error", board)
+        drawn_flight = self._loading_cards(board)
+        board = self._open(board_url)
+        self.assertEqual(self._counter(board), (1, 1))
+        [first_card] = self._hand_card_ids(board)
+        self.assertEqual(drawn_flight, [(first_card, "-1")])
+
+        # Play via a staged cookie: the play animates from the hand into the lane.
+        self.client.cookies[first_card] = json.dumps(
+            {"laneValue": 4, "sourceLane": 0, "sourceOrdinal": 1, "flipFaceUp": False}
+        )
+        board = self.client.post(action_url, {"action": "play"}).content.decode()
+        del self.client.cookies[first_card]  # the browser drops the expired play cookie
+        self.assertEqual(self._loading_cards(board), [(first_card, "0")])
+        board = self._open(board_url)
+        self.assertEqual(self._player_lane(board, "Resolve")[0], [(first_card, True)])
+        self.assertEqual(self._hand_card_ids(board), [])
+
+        # End turn defers the bot to the next board render, then hands back.
+        self.client.post(action_url, {"action": "end_turn"})
+        enemy_board = self._open(board_url)
+        self.assertIn('data-phase="enemy"', enemy_board)
+        self.assertTrue(self._loading_cards(enemy_board))
+        self.assertEqual(Game.objects.get(pk=game_id).roundNumber, 2)
+        self.assertIn('data-phase="player"', self._open(board_url))
+        board = self._open(board_url)
+        self.assertNotIn('id="turnPhase"', board)
+
+        # Flip: the staged reveal turns the lane card face up.
+        self.client.cookies[first_card] = json.dumps(
+            {"laneValue": 4, "sourceLane": 4, "sourceOrdinal": 1, "flipFaceUp": True}
+        )
+        self.client.post(action_url, {"action": "play"})
+        del self.client.cookies[first_card]
+        self.assertEqual(self._player_lane(self._open(board_url), "Resolve")[0], [(first_card, False)])
+
+        # Drawing the last card fires the Resolve special (trust) and shuffles
+        # the untrusted hand back, then the enemy phase starts.
+        board = self.client.post(action_url, {"action": "draw"}).content.decode()
+        [second_card] = self._hand_card_ids(board)
+        timeline = json.loads(re.search(r'<script id="timelineSteps"[^>]*>(.*?)</script>', board, re.S).group(1))
         self.assertEqual(
-            missing, [],
-            f"Page at {url} references missing required assets: {missing}",
+            [(step["kind"], [(card["cardId"], card["trust"]) for card in step["affectedCards"]]) for step in timeline],
+            [("special-trigger", []), ("card-effect", [(int(first_card), True)]), ("shuffle-back", [(int(second_card), False)])],
         )
-        return response
+        result_url = reverse("MMM:viewResult", args=[game_id, human.id])
+        enemy_board = self._open(board_url)
+        self.assertIn('data-phase="enemy"', enemy_board)
+        self.assertEqual(self._counter(enemy_board), (1, 0))
+        resolve_cards, trusted_resolve_cards = self._player_lane(enemy_board, "Resolve")
+        self.assertEqual(resolve_cards, [])
+        self.assertIn(first_card, trusted_resolve_cards)
 
-    def _input_values(self, html, field_name):
-        values = []
-        for tag in re.findall(r'<input[^>]*>', html):
-            if re.search(rf'name="{field_name}"', tag):
-                value = re.search(r'value="([^"]*)"', tag)
-                if value:
-                    values.append(value.group(1))
-        return values
+        # Bot drains itself with its Visciousness special: win detection.
+        self.assertIn(f'data-next-url="{result_url}"', enemy_board)
+        self.assertRedirects(self.client.get(board_url), result_url)
+        result = self._open(result_url)
+        self.assertIn("<b>Challenger</b>", result)
+        self.assertIn("Play again", result)
 
-    def _player_counter(self, board_html):
-        deck_hand = re.split(r'<div class="deckHand[^"]*">', board_html, 1)[1]
-        match = re.search(r'Deck: (\d+) \| Hand: (\d+)', deck_hand)
-        self.assertIsNotNone(match, "Board is missing its deck/hand counter")
-        return int(match.group(1)), int(match.group(2))
+        self._front_end_interactions()
 
-    def test_player_page_starts_challenge_board_loads_assets_and_keeps_flow(self):
-        player_url = reverse("MMM:viewPlayer", args=[self.human.id])
-        response = self._open(player_url)
-        content = response.content.decode()
-        self.assertIn("Challenges", content)
-        create_link = reverse("MMM:createGame", args=[self.human.id]).rstrip("/")
-        self.assertContains(response, create_link)
+    def _front_end_interactions(self):
+        try:
+            from playwright.sync_api import sync_playwright
+        except ImportError:
+            self.skipTest("Playwright is not installed: drag/drop and click-to-flip not driven")
+        lucas_owner = CardOwnerHistory.objects.create(cardOwner=Player.objects.create(name="Lucas"))
+        for index in range(14):
+            Card.objects.create(title=f"Collection-{index}", artSource="", cardType=index % 4).ownerHistory.add(lucas_owner)
 
-        response = self._open(reverse("MMM:createGame", args=[self.human.id]))
-        content = response.content.decode()
-        self.assertContains(response, "Initialize new game")
-        game_id = int(self._input_values(content, "newGameIdValue").pop())
-        self.assertEqual(self._input_values(content, "challenger"), [str(self.human.id)])
-        opponent_id = int(self._input_values(content, "challengePlayer").pop())
-        deck_id = int(self._input_values(content, "startingDeck").pop())
-        starting_card_id = int(self._input_values(content, "startingCard").pop())
-        self.assertEqual(self.human_deck.id, deck_id)
+        with mock.patch.dict(os.environ, {"DJANGO_ALLOW_ASYNC_UNSAFE": "true"}), sync_playwright() as playwright:
+            try:
+                browser = playwright.chromium.launch()
+            except Exception as launch_error:
+                self.skipTest(f"Chromium unavailable: {launch_error}")
+            context = browser.new_context(viewport={"width": 1400, "height": 900})
+            page = context.new_page()
+            page.goto(self.live_server_url + reverse("MMM:titlePage"))
+            page.click("form[action$='/play/'] button")
+            page.click("form[action$='confirm'] button")
+            board_path = urlsplit(page.url).path
+            self.assertRegex(board_path, r"/board/\d+/$")
 
-        response = self.client.post(
-            reverse("MMM:initializeGame"),
-            {
-                "newGameIdValue": game_id,
-                "challenger": self.human.id,
-                "challengePlayer": opponent_id,
-                "startingDeck": deck_id,
-                "startingCard": starting_card_id,
-            },
-        )
-        game_detail_url = reverse("MMM:viewGameAsPlayer", args=[game_id, self.human.id])
-        self.assertRedirects(response, game_detail_url)
+            page.click("button.draw")
+            page.wait_for_function(
+                f"() => location.pathname === '{board_path}'"
+                " && document.querySelector('.hand li.cardContainer[draggable=true]')"
+            )
 
-        response = self._open(game_detail_url)
-        content = response.content.decode()
-        self.assertIn(self.bot.name, content)
-        self.assertIn("challenger:", content)
-        self.assertContains(response, "Shuffle the deck and load board")
-        confirm_url = reverse("MMM:confirmChallenge", args=[game_id, self.human.id])
-        self.assertContains(response, confirm_url)
+            # Drag/drop: the hand card becomes a hologram and a staged play cookie.
+            hand_card = page.locator(".hand li.cardContainer[draggable=true]").first
+            card_id = hand_card.get_attribute("data-card-id")
+            hand_card.drag_to(page.locator("#drop-zone-2"))
+            self.assertEqual(page.locator("#playerBoard li.lane.Speed .hologramRow li.cardContainer").count(), 1)
+            staged = {c["name"]: json.loads(unquote(c["value"])) for c in context.cookies() if c["name"] == card_id}
+            self.assertEqual(staged[card_id]["laneValue"], "2")
+            self.assertFalse(staged[card_id]["flipFaceUp"])
 
-        board_url = reverse("MMM:viewBoard", args=[game_id, self.human.id])
-        response = self.client.post(confirm_url)
-        self.assertRedirects(response, board_url)
+            page.click("button.end-turn")
+            page.wait_for_function("() => document.querySelector('#turnPhase')?.dataset.phase === 'enemy'")
+            speed_row = "#playerBoard li.lane.Speed .cardRow"
+            lane_card = f"{speed_row} li.cardContainer:has(input[name=card_id][value='{card_id}'])"
+            face_up_card = f"{speed_row} li.cardContainer[data-card-id='{card_id}']:not(.faceDown)"
+            page.wait_for_function(
+                "() => !document.querySelector('#turnPhase[data-phase=enemy]')"
+                f" && document.querySelector(\"{lane_card}.faceDown:not(.blocked)\")",
+                timeout=60000,
+            )
 
-        response = self._open(board_url)
-        board_before_draw = response.content.decode()
-        self.assertContains(response, '<link rel="stylesheet" href="/static/style.css">')
-        self.assertContains(response, '<link rel="stylesheet" href="/static/cards.css">')
-        self.assertContains(response, '<script type="module" src="/static/cardDragDrop.js"></script>')
-        self.assertContains(
-            response, '<script type="module" src="/static/loadingAnimations.js"></script>'
-        )
-        self.assertContains(response, '<script type="module" src="/static/laneStacking.js"></script>')
-        self.assertContains(response, '<script type="module" src="/static/hoverCooldown.js"></script>')
-        self.assertContains(
-            response, '<link rel="stylesheet" type="text/css" href="/static/cardDragDrop.css">'
-        )
-        self.assertContains(response, 'id="turnLimits"')
-        self.assertContains(response, '<div class="deckHand')
-        self.assertContains(response, 'class="end-turn"')
-        self.assertContains(response, reverse("MMM:boardAction", args=[game_id, self.human.id]))
-        deck_count_before, hand_count_before = self._player_counter(board_before_draw)
-        self.assertGreater(deck_count_before, 0, "Loaded board left the player without a deck")
-
-        draw_url = reverse("MMM:boardAction", args=[game_id, self.human.id])
-        response = self.client.post(draw_url, {"action": "draw"})
-        content = response.content.decode()
-        self.assertNotContains(response, "Action error")
-        self.assertIn('class="cardContainer loading"', content)
-
-        board_after_draw = self._open(board_url).content.decode()
-        deck_count_after, hand_count_after = self._player_counter(board_after_draw)
-        self.assertEqual(deck_count_after, deck_count_before - 1)
-        self.assertEqual(hand_count_after, hand_count_before + 1)
-        self.assertIn('draggable="true" tabindex="0"', board_after_draw)
-        self.assertIn("data-card-id", board_after_draw)
-
-        self.assertContains(self._open(player_url), board_url)
-        resumed = self._open(board_url)
-        self.assertContains(resumed, 'id="turnLimits"')
-
-        self.client.post(draw_url, {"action": "end_turn"})
-        response = self._open(board_url)
-        self.assertContains(response, 'data-phase="enemy"')
-        response = self._open(board_url)
-        self.assertContains(response, 'data-phase="player"')
-
-        defeated_participant = Game.objects.get(pk=game_id).history.participants.get(
-            player_id=self.human.id
-        )
-        defeated_participant.defeated = True
-        defeated_participant.save()
-
-        response = self.client.post(draw_url, {"action": "end_turn"})
-        response = self._open(board_url)
-        result_url = reverse("MMM:viewResult", args=[game_id, self.human.id])
-        self.assertContains(response, f'data-next-url="{result_url}"')
-
-        response = self._open(result_url)
-        content = response.content.decode()
-        self.assertIn("result", content)
-        self.assertIn(self.human.name, content)
-        self.assertIn("Play again", content)
+            # Click-to-flip: reveals the lane card and stages the flip for the next action.
+            page.click(lane_card)
+            self.assertEqual(
+                page.locator(f"#playerBoard li.lane.Speed li.cardContainer.faceUp:has(input[value='{card_id}'])").count(), 1
+            )
+            staged = {c["name"]: json.loads(unquote(c["value"])) for c in context.cookies() if c["name"] == card_id}
+            self.assertTrue(staged[card_id]["flipFaceUp"])
+            page.click("button.draw")
+            page.wait_for_function(
+                f"() => location.pathname === '{board_path}' && document.readyState === 'complete'"
+                f" && document.querySelector(\"{face_up_card}\")"
+                " && document.querySelectorAll('.hand li.cardContainer[draggable=true]').length"
+            )
+            browser.close()
 
 
 class _LaneIndicatorFinder(HTMLParser):

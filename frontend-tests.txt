@@ -4,10 +4,21 @@ type=module files sharing through window globals; harnesses boot all five in loa
 order). Update this file when you add or change a frontend testing method; it exists
 so the next agent iterates on working patterns instead of rediscovering them.
 
-There is NO real browser in this repo. "Frontend tests" are two layers, all in
-MMM/tests.py (no separate frontend runner, per AGENTS.md):
+"Frontend tests" are three layers, all in MMM/tests.py (no separate frontend
+runner, per AGENTS.md):
   A. Rendered-HTML end-to-end through the Django test client (real view render)
   B. Executing the real static JS files in node against a hand-rolled fake DOM
+  C. One real-browser walk: FeatureParityEndToEndTests drives headless Chromium
+     through Playwright (Python package `playwright` + `playwright install
+     chromium`; not in requirements.txt) against StaticLiveServerTestCase —
+     anonymous Play -> confirm -> Draw -> drag a hand card onto #drop-zone-2 ->
+     End turn -> enemy phase -> click the face-down lane card -> Draw. It
+     skips its browser half when Playwright or Chromium is missing. Gotchas:
+     set DJANGO_ALLOW_ASYNC_UNSAFE (Playwright's loop vs the ORM); face-down
+     cards carry no data-card-id, only <input name="card_id"> (select with
+     :has()); a click-to-flip moves the revealed card out of .cardRow and
+     leaves a .ghost copy behind; wait on DOM state with wait_for_function,
+     never sleeps. Extend this walk instead of adding a second browser test.
 JS/CSS source-text contract assertions (reading a static file and pinning its
 literal text — selectors, rule values, method bodies) were removed as a layer:
 they broke on every rename or styling-only change and proved wiring, not
