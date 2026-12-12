@@ -69,6 +69,9 @@ command runs over SSH from the user's machine:
 Both aliases are key-based and defined in the local `~/.ssh/config`. The
 root password never appears in a command, script, or log.
 
+Copies of the host files below (wrappers, env files, systemd units, Caddyfile,
+cloudflared config) live in `deploy/vps/`, with install steps in its README.
+
 Layout under `/home/lucas/MMM/`:
 
 - `magical-masters/` — the checkout of this repository whose

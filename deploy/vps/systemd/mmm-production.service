@@ -1,0 +1,16 @@
+[Unit]
+Description=MMM production (magical-masters source) deploy on boot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=lucas
+Group=lucas
+Environment=HOME=/home/lucas
+ExecStart=/home/lucas/MMM/bin/production deploy
+KillMode=process
+
+[Install]
+WantedBy=multi-user.target

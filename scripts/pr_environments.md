@@ -137,6 +137,9 @@ layout are described in `scripts/production.md` (Host). Production stays at
 it. Public TLS ends at Cloudflare; the proxy and Django see plain HTTP, so no
 per-PR certificate exists.
 
+The wrapper, env file, Caddyfile, cloudflared config, and `mmm-*` systemd units below are
+copied in `deploy/vps/` (install steps in its README).
+
 Each game repository has its own manager on the VPS, with its own state,
 ports, and routes file:
 

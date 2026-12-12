@@ -1,0 +1,13 @@
+[Unit]
+Description=MMM per-PR environment sync (scripts/pr_environments.py sync)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=lucas
+Group=lucas
+WorkingDirectory=/home/lucas/MMM/repo
+Environment=PATH=/home/lucas/MMM/venv/bin:/usr/local/bin:/usr/bin:/bin
+Environment=HOME=/home/lucas
+ExecStart=/home/lucas/MMM/venv/bin/python3 scripts/pr_environments.py sync

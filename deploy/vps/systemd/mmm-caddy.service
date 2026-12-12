@@ -1,0 +1,14 @@
+[Unit]
+Description=MMM Caddy reverse proxy on :8080 (paintedpillars.com)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=lucas
+Group=lucas
+ExecStart=/usr/bin/caddy run --config /home/lucas/.config/caddy/Caddyfile --watch
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

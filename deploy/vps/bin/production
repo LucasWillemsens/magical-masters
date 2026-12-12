@@ -1,0 +1,4 @@
+#!/bin/sh
+set -a; . /home/lucas/MMM/production.env; set +a
+export PATH=/home/lucas/MMM/venv/bin:/usr/local/bin:/usr/bin:/bin
+cd /home/lucas/MMM/magical-masters && exec python3 scripts/production.py "$@"
