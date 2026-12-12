@@ -17960,6 +17960,7 @@ SCAFFOLDING_TOOLS = (dashboard_data.RULES_FORMAT_SCRIPT, dashboard_data.SESSION_
     all((Path(settings.WORKING_REPO) / tool).is_file() for tool in SCAFFOLDING_TOOLS),
     "the dashboard drives tooling from the scaffolding checkout, absent beside this game repository",
 )
+@override_settings(DASHBOARD_GIT_COMMITS=False)
 class OrchestrationDashboardEndToEndTests(TestCase):
     def _scratch_working_repo(self, repo_root):
         for tool in SCAFFOLDING_TOOLS:
@@ -23145,6 +23146,94 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     )
 
 
+class HostedDashboardCommitEndToEndTests(TestCase):
+    def test_hosted_dashboard_saves_become_pushed_commits_while_steering_stays_local(self):
+        dashboard_url = reverse("MMM:dashboard")
+        goal_path = "roadmap/goal-a/description.txt"
+        user_author = "Lucas <l.j.willemsens@umail.leidenuniv.nl>"
+        self.client.force_login(_verified_account("paintedpillars", ADMIN_ACCOUNT_EMAIL))
+
+        def git(repo, *arguments):
+            return subprocess.run(
+                ["git", *arguments], cwd=repo, capture_output=True, text=True, check=True
+            ).stdout.strip()
+
+        with tempfile.TemporaryDirectory() as scratch:
+            remote = Path(scratch) / "remote.git"
+            working_repo = Path(scratch) / "working"
+            git(scratch, "init", "--quiet", "--bare", "--initial-branch=main", str(remote))
+            git(scratch, "clone", "--quiet", str(remote), str(working_repo))
+            git(working_repo, "config", "user.name", "AuthenticXP")
+            git(working_repo, "config", "user.email", "geobawz@gmail.com")
+            git(working_repo, "config", "commit.gpgsign", "false")
+            git(working_repo, "checkout", "--quiet", "-b", "main")
+            (working_repo / ".gitignore").write_text("STEERING.md\n")
+            (working_repo / "roadmap" / "goal-a").mkdir(parents=True)
+            (working_repo / "roadmap" / "description.txt").write_text("Areas.\n\n- [ ] goal-a\n")
+            (working_repo / goal_path).write_text("Goal A, first draft.\n")
+            git(working_repo, "add", ".")
+            git(working_repo, "commit", "--quiet", "-m", "Seed roadmap")
+            git(working_repo, "push", "--quiet", "-u", "origin", "main")
+
+            def remote_head():
+                return git(remote, "log", "-1", "--format=%an <%ae>|%cn|%s", "main")
+
+            def dashboard_page():
+                return self.client.get(dashboard_url).content.decode()
+
+            with override_settings(
+                DASHBOARD_ENABLED=True,
+                WORKING_REPO=working_repo,
+                DASHBOARD_GIT_COMMITS=True,
+                DASHBOARD_GIT_AUTHOR=user_author,
+            ), mock.patch.dict(os.environ, {"HOME": scratch}):
+                self.assertEqual(self.client.get(dashboard_url).status_code, 200)
+                prompt_page = self.client.post(
+                    reverse("MMM:sendPrompt"), {"prompt": "Plan goal-a"}, follow=True
+                ).content.decode()
+                self.assertIn("The OpenCode server is unreachable — the prompt was not sent.", prompt_page)
+
+                self.client.post(reverse("MMM:saveFile"), {"path": goal_path, "content": "Goal A, revised.\n"})
+                self.assertEqual(
+                    remote_head(), f"{user_author}|AuthenticXP|Dashboard: edit {goal_path}"
+                )
+                self.assertEqual(git(remote, "show", f"main:{goal_path}"), "Goal A, revised.")
+                self.assertIn("The repository has no open changes.", dashboard_page())
+
+                self.client.post(reverse("MMM:createGoal"), {"parent": "roadmap/goal-a", "name": "goal-b"})
+                self.assertEqual(
+                    remote_head(), f"{user_author}|AuthenticXP|Dashboard: create goal roadmap/goal-a/goal-b"
+                )
+                self.assertIn("- [ ] goal-b", git(remote, "show", f"main:{goal_path}"))
+
+                pushed_head = remote_head()
+                self.client.post(reverse("MMM:saveSteering"), {"steering": "Focus on goal-a."})
+                self.assertEqual((working_repo / "STEERING.md").read_text(), "Focus on goal-a.")
+                self.assertEqual(remote_head(), pushed_head)
+                self.assertEqual(git(working_repo, "status", "--porcelain"), "")
+
+                remote.rename(Path(scratch) / "offline.git")
+                self.client.post(reverse("MMM:saveFile"), {"path": goal_path, "content": "Goal A, offline edit.\n"})
+                self.assertIn("Dashboard edits are not pushed", dashboard_page())
+                (Path(scratch) / "offline.git").rename(remote)
+                self.assertEqual(remote_head(), pushed_head)
+                self.client.post(reverse("MMM:saveFile"), {"path": goal_path, "content": "Goal A, back online.\n"})
+                self.assertEqual(
+                    git(remote, "log", "-2", "--format=%s", "main").splitlines(),
+                    [f"Dashboard: edit {goal_path}"] * 2,
+                )
+                self.assertEqual(git(remote, "show", f"main:{goal_path}"), "Goal A, back online.")
+                self.assertNotIn("Dashboard edits are not pushed", dashboard_page())
+
+                local_head = git(working_repo, "rev-parse", "HEAD")
+                with override_settings(DASHBOARD_GIT_AUTHOR=""):
+                    self.client.post(reverse("MMM:saveFile"), {"path": goal_path, "content": "Goal A, unattributed.\n"})
+                    self.assertEqual((working_repo / goal_path).read_text(), "Goal A, unattributed.\n")
+                    self.assertEqual(git(working_repo, "rev-parse", "HEAD"), local_head)
+                    self.assertIn("Commit author not configured", dashboard_page())
+
+
+@override_settings(DASHBOARD_GIT_COMMITS=False)
 class UserReportEndToEndTests(BattleBoardFixture):
     def test_a_signed_in_player_reports_a_page_and_the_agent_loop_picks_it_up(self):
         report_url = reverse("MMM:submitUserReport")
@@ -23314,6 +23403,7 @@ class UserReportEndToEndTests(BattleBoardFixture):
         )
 
 
+@override_settings(DASHBOARD_GIT_COMMITS=False)
 class UserIdeaEndToEndTests(BattleBoardFixture):
     def test_a_signed_in_player_writes_edits_and_keeps_page_ideas_in_the_user_menu_dialog(self):
         capture_url = reverse("MMM:captureUserIdea")

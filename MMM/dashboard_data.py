@@ -104,6 +104,81 @@ def scaffolding_tool(module_name, relative_script):
     return module
 
 
+DASHBOARD_PUSH_FAILURE_FILE = "mmm-dashboard-push-failure"
+
+DASHBOARD_GIT_TIMEOUT_SECONDS = 60
+
+
+def commit_dashboard_edit(message, paths):
+    """Commits the saved paths that git does not ignore and pushes; a failed push stays local and is recorded."""
+    if not settings.DASHBOARD_GIT_COMMITS or not settings.DASHBOARD_GIT_AUTHOR:
+        return
+    repo = working_repo().resolve()
+    relative_paths = [Path(path).resolve().relative_to(repo).as_posix() for path in paths]
+    failure_file = repo / _git(repo, "rev-parse", "--git-path", DASHBOARD_PUSH_FAILURE_FILE).stdout.strip()
+    ignored = _git(repo, "check-ignore", "--", *relative_paths, check=False).stdout.splitlines()
+    committed_paths = [
+        path
+        for path in relative_paths
+        if path not in ignored
+        and ((repo / path).exists() or _git(repo, "ls-files", "--", path).stdout)
+    ]
+    try:
+        if committed_paths:
+            _git(repo, "add", "-A", "--", *committed_paths)
+            if _git(repo, "diff", "--cached", "--quiet", "--", *committed_paths, check=False).returncode:
+                _git(
+                    repo, "commit", "--quiet", "--author", settings.DASHBOARD_GIT_AUTHOR,
+                    "--message", message, "--", *committed_paths,
+                )
+    except subprocess.CalledProcessError as error:
+        failure_file.write_text(f"git {error.cmd[1]} failed: {error.stderr.strip()}")
+        return
+    pull = _git(repo, "pull", "--rebase", "--autostash", "--quiet", check=False)
+    if pull.returncode:
+        if (repo / _git(repo, "rev-parse", "--git-path", "rebase-merge").stdout.strip()).exists():
+            _git(repo, "rebase", "--abort", check=False)
+        failure_file.write_text(f"git pull --rebase failed: {pull.stderr.strip()}")
+        return
+    push = _git(repo, "push", "--quiet", check=False)
+    if push.returncode:
+        failure_file.write_text(f"git push failed: {push.stderr.strip()}")
+        return
+    failure_file.unlink(missing_ok=True)
+
+
+def dashboard_commit_problem():
+    if not settings.DASHBOARD_GIT_COMMITS:
+        return ""
+    if not settings.DASHBOARD_GIT_AUTHOR:
+        return (
+            "Commit author not configured (MMM_DASHBOARD_GIT_AUTHOR) — dashboard saves"
+            " are written to the working checkout but not committed or pushed."
+        )
+    repo = working_repo()
+    try:
+        failure_file = repo / _git(repo, "rev-parse", "--git-path", DASHBOARD_PUSH_FAILURE_FILE).stdout.strip()
+    except (OSError, subprocess.SubprocessError) as error:
+        return f"git cannot answer in the working checkout: {error}"
+    if not failure_file.is_file():
+        return ""
+    return (
+        "Dashboard edits are not pushed — committed edits stay local and the next save retries. "
+        + failure_file.read_text()
+    )
+
+
+def _git(repo, *arguments, check=True):
+    return subprocess.run(
+        ["git", *arguments],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        timeout=DASHBOARD_GIT_TIMEOUT_SECONDS,
+        check=check,
+    )
+
+
 def steering_path():
     return working_repo() / "STEERING.md"
 
@@ -124,6 +199,12 @@ def ideas_path():
 
 
 def capture_idea(text):
+    ideas_file = _append_idea(text)
+    heading = text.partition("\n")[0]
+    commit_dashboard_edit(f"Dashboard: capture idea '{heading}'", [ideas_file])
+
+
+def _append_idea(text):
     heading, _, body = text.partition("\n")
     ideas_file = ideas_path()
     ideas_file.parent.mkdir(exist_ok=True)
@@ -133,6 +214,7 @@ def capture_idea(text):
     ideas_file.write_text(
         content + f"## {heading}\n" + (body + "\n" if body else "")
     )
+    return ideas_file
 
 
 def capture_user_report(note, page_path, game_id, reporter_name):
@@ -144,11 +226,12 @@ def capture_user_report(note, page_path, game_id, reporter_name):
         f"- reported by {reporter_name} at"
         f" {localtime(now()).strftime('%d %B %Y %H:%M')}"
     )
-    capture_idea(
+    ideas_file = _append_idea(
         f"User report: {heading}\n"
         + (body + "\n" if body else "")
         + "\n".join(context)
     )
+    commit_dashboard_edit(f"Dashboard: capture user report '{heading}'", [ideas_file])
 
 
 def capture_user_idea(text, page_path, game_id, author_name, page_html):
@@ -163,10 +246,14 @@ def capture_user_idea(text, page_path, game_id, author_name, page_html):
         f"- idea by {author_name} at"
         f" {localtime(now()).strftime('%d %B %Y %H:%M')}"
     )
-    capture_idea(
+    ideas_file = _append_idea(
         f"User idea: {heading}\n"
         + (body + "\n" if body else "")
         + "\n".join(context)
+    )
+    commit_dashboard_edit(
+        f"Dashboard: capture user idea '{heading}'",
+        [ideas_file] + ([working_repo() / snapshot_path] if snapshot_path else []),
     )
 
 
@@ -229,6 +316,7 @@ def save_idea_text(title, author_name, new_title, prose):
         + "\n" * max(trailing_newlines, 1)
     )
     ideas_file.write_text(preamble + "".join(sections))
+    commit_dashboard_edit(f"Dashboard: edit idea '{new_title}'", [ideas_file])
 
 
 def save_candidate_text(relative_path, title, text):
@@ -247,6 +335,9 @@ def save_candidate_text(relative_path, title, text):
     trailing_newlines = len(candidates[index]) - len(candidates[index].rstrip("\n"))
     candidates[index] = text.rstrip("\n") + "\n" * max(trailing_newlines, 1)
     file_path.write_text(preamble + "".join(candidates))
+    commit_dashboard_edit(
+        f"Dashboard: edit rule candidate '{new_title}' in {relative_path}", [file_path]
+    )
 
 
 def accept_candidate(relative_path, title):
@@ -297,6 +388,10 @@ def accept_candidate(relative_path, title):
     )
     del candidates[index]
     file_path.write_text(preamble + "".join(candidates))
+    commit_dashboard_edit(
+        f"Dashboard: accept rule candidate '{title}' as rules/{rule_title}.md",
+        [rule_path, manifest_path, file_path],
+    )
     return rule_path.relative_to(repo).as_posix()
 
 
@@ -326,6 +421,9 @@ def deny_candidate(relative_path, title):
         " a lesson citing this withdrawal.\n"
     )
     lessons_path.write_text(lesson)
+    commit_dashboard_edit(
+        f"Dashboard: deny rule candidate '{title}' in {relative_path}", [file_path, lessons_path]
+    )
 
 
 def set_rule_planning_priority(relative_path, marked):
@@ -335,13 +433,17 @@ def set_rule_planning_priority(relative_path, marked):
         return
     if marked:
         file_path.write_text(PLANNING_PRIORITY_LINE + "\n" + content)
-        return
-    file_path.write_text(
-        "".join(
-            line
-            for line in content.splitlines(keepends=True)
-            if not _is_planning_priority_line(line)
+    else:
+        file_path.write_text(
+            "".join(
+                line
+                for line in content.splitlines(keepends=True)
+                if not _is_planning_priority_line(line)
+            )
         )
+    commit_dashboard_edit(
+        f"Dashboard: {'mark' if marked else 'unmark'} {relative_path} as planning priority",
+        [file_path],
     )
 
 
@@ -353,6 +455,10 @@ def set_candidate_planning_priority(relative_path, title, marked):
         candidates[index], marked
     )
     file_path.write_text(preamble + "".join(candidates))
+    commit_dashboard_edit(
+        f"Dashboard: {'mark' if marked else 'unmark'} rule candidate '{title}' as planning priority",
+        [file_path],
+    )
 
 
 def save_goal_order(relative_path, order_text):
@@ -368,6 +474,7 @@ def save_goal_order(relative_path, order_text):
     for position, (index, _) in enumerate(entry_slots):
         reordered_lines[index] = entry_line_by_name[order[position]]
     file_path.write_text("".join(reordered_lines))
+    commit_dashboard_edit(f"Dashboard: reorder goals in {relative_path}", [file_path])
 
 
 def create_goal(relative_parent, name):
@@ -391,6 +498,10 @@ def create_goal(relative_parent, name):
     if listing and not listing.endswith("\n"):
         listing += "\n"
     (parent_dir / "description.txt").write_text(listing + f"- [ ] {name}\n")
+    commit_dashboard_edit(
+        f"Dashboard: create goal {goal_dir.relative_to(repo).as_posix()}",
+        [goal_dir / "description.txt", parent_dir / "description.txt"],
+    )
     return (goal_dir / "description.txt").relative_to(repo).as_posix()
 
 
@@ -412,10 +523,17 @@ def delete_goals(paths_text):
     for goal_dir in sorted(unique_goal_dirs, key=lambda directory: len(directory.parts)):
         if goal_dir.exists():
             shutil.rmtree(goal_dir)
+    edited_listings = []
     for goal_dir in unique_goal_dirs:
         listing = _listing_description(goal_dir, repo)
         if listing is not None and listing.is_file():
             _remove_goal_entry_lines(listing, goal_dir.name)
+            edited_listings.append(listing)
+    deleted_names = sorted(goal_dir.relative_to(repo).as_posix() for goal_dir in unique_goal_dirs)
+    commit_dashboard_edit(
+        f"Dashboard: delete {', '.join(deleted_names)}",
+        sorted(unique_goal_dirs) + edited_listings,
+    )
 
 
 def displayed_files():
@@ -448,6 +566,7 @@ def save_file(relative_path, content):
     if posted_path not in displayed:
         raise ValueError("Only the files the dashboard displays can be saved.")
     file_path.write_text(content)
+    commit_dashboard_edit(f"Dashboard: edit {posted_path}", [file_path])
     return displayed[posted_path]
 
 

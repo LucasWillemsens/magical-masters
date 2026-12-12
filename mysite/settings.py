@@ -139,6 +139,14 @@ DASHBOARD_ENABLED = env_flag('MMM_DASHBOARD', not DEBUG)
 # and the dashboard shows empty sections when the checkout is absent.
 WORKING_REPO = env_path('MMM_WORKING_REPO', BASE_DIR.parent / 'authentic-software-engineering-platform')
 
+# A deployment that names its working checkout explicitly (the production
+# manager does) commits every dashboard save there and pushes it, authored
+# by MMM_DASHBOARD_GIT_AUTHOR ("Name <email>"); the committer stays the host's
+# git identity. Without that author the saves are written but not committed.
+# Deployments leaving MMM_WORKING_REPO unset (local, PR environments) only save.
+DASHBOARD_GIT_COMMITS = bool(os.environ.get('MMM_WORKING_REPO'))
+DASHBOARD_GIT_AUTHOR = env_value('MMM_DASHBOARD_GIT_AUTHOR', '')
+
 SESSION_COOKIE_SECURE = env_flag('MMM_SECURE_COOKIES', False)
 SESSION_COOKIE_HTTPONLY = False  # Set to True to prevent JavaScript access to cookies
 SESSION_COOKIE_SAMESITE = 'Lax'  # Adjust as needed (None, Lax, Strict)

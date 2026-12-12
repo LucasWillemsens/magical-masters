@@ -131,6 +131,9 @@
     {% if savedFile %}
     <p class="dashboardSavedNote">Saved {{ savedFile }}</p>
     {% endif %}
+    {% if commitProblem %}
+    <p class="dashboardErrorNote">{{ commitProblem }}</p>
+    {% endif %}
     <section class="dashboardSection active" id="overview">
         <h2>Overview</h2>
         <div class="dashboardOverviewModes">

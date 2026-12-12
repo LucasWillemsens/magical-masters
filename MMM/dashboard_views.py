@@ -116,6 +116,7 @@ def dashboard(request):
         "steeringContent": steering_content,
         "steeringExists": dashboard_data.steering_path().exists(),
         "savedFile": saved_path if saved_path in displayed else "",
+        "commitProblem": dashboard_data.dashboard_commit_problem(),
         "promptedSessionName": prompted_session_name,
         "promptError": prompt_error,
         "saveSteeringUrl": reverse("MMM:saveSteering"),
