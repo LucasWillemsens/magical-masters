@@ -1,4 +1,8 @@
 #!/bin/sh
-set -a; . /home/lucas/MMM/pr-environments-mm.env; set +a
-export PATH=/home/lucas/MMM/venv/bin:/usr/local/bin:/usr/bin:/bin
-cd /home/lucas/MMM/magical-masters && exec python3 scripts/pr_environments.py "$@"
+# PR-environment manager for magical-masters PRs (mm-pr-<n>, ports 8500+).
+. "$(dirname "$(readlink -f "$0")")/mmm-env"
+export MMM_PR_DEPLOYMENTS_DIR="${MMM_PR_DEPLOYMENTS_DIR:-$MMM_ROOT/magical-masters/var/deployments}"
+export MMM_PR_PORT_START="${MMM_PR_PORT_START:-8500}"
+export MMM_PR_HOST_PREFIX="${MMM_PR_HOST_PREFIX:-mm-pr}"
+export MMM_PR_EXTRA_STATIC="${MMM_PR_EXTRA_STATIC:-$MMM_ROOT/repo/assets/downloaded}"
+cd "$MMM_ROOT/magical-masters" && exec python3 scripts/pr_environments.py "$@"

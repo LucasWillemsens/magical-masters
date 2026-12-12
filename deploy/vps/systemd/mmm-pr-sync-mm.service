@@ -1,12 +1,9 @@
 [Unit]
 Description=MMM per-PR environment sync for magical-masters (mm-pr-<n>)
-After=network-online.target
-Wants=network-online.target
 
 [Service]
 Type=oneshot
-User=lucas
-Group=lucas
-Environment=HOME=/home/lucas
-ExecStart=/home/lucas/MMM/bin/pr-environments-mm sync
+ExecStartPre=/bin/sh -c 'until getent hosts github.com >/dev/null; do sleep 2; done'
+ExecStart=@MMM_ROOT@/magical-masters/deploy/vps/bin/pr-environments-mm sync
+# PR servers (runserver) are children of the sync; keep them when the oneshot finishes.
 KillMode=process

@@ -1,0 +1,14 @@
+[Unit]
+Description=MMM OpenCode server for the scaffolding checkout (dashboard sessions and prompts)
+
+[Service]
+WorkingDirectory=@MMM_ROOT@/authentic-software-engineering-platform
+Environment=PATH=@MMM_ROOT@/venv/bin:@OPENCODE_DIR@:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=@OPENCODE_DIR@/opencode serve --service
+Restart=on-failure
+RestartSec=5
+# Agents start servers (production deploy, PR syncs) from their shells; a restart must not kill them.
+KillMode=process
+
+[Install]
+WantedBy=default.target

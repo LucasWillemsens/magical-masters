@@ -1,14 +1,10 @@
 [Unit]
-Description=MMM cloudflared tunnel mmm-vps (*.paintedpillars.com -> :8080)
-After=network-online.target
-Wants=network-online.target
+Description=MMM cloudflared tunnel (*.paintedpillars.com -> :8080)
 
 [Service]
-User=lucas
-Group=lucas
-ExecStart=/usr/bin/cloudflared --no-autoupdate --config /home/lucas/.cloudflared/config.yml tunnel run
+ExecStart=@CLOUDFLARED@ --no-autoupdate --config %h/.cloudflared/config.yml tunnel run
 Restart=on-failure
 RestartSec=5
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=default.target

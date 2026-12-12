@@ -1,16 +1,13 @@
 [Unit]
-Description=MMM production (magical-masters source) deploy on boot
-After=network-online.target
-Wants=network-online.target
+Description=MMM production deploy on boot (rebuilds the recorded source when its server is dead)
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-User=lucas
-Group=lucas
-Environment=HOME=/home/lucas
-ExecStart=/home/lucas/MMM/bin/production deploy
+ExecStartPre=/bin/sh -c 'until getent hosts github.com >/dev/null; do sleep 2; done'
+ExecStart=@MMM_ROOT@/magical-masters/deploy/vps/bin/production deploy
+# gunicorn is a child of the oneshot; keep it when the oneshot finishes.
 KillMode=process
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=default.target

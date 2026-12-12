@@ -1,4 +1,7 @@
 #!/bin/sh
-set -a; . /home/lucas/MMM/production.env; set +a
-export PATH=/home/lucas/MMM/venv/bin:/usr/local/bin:/usr/bin:/bin
-cd /home/lucas/MMM/magical-masters && exec python3 scripts/production.py "$@"
+# Production manager (scripts/production.py of the magical-masters checkout) against the production slot.
+. "$(dirname "$(readlink -f "$0")")/mmm-env"
+export MMM_PRODUCTION_DEPLOYMENTS_DIR="${MMM_PRODUCTION_DEPLOYMENTS_DIR:-$MMM_ROOT/repo/var/deployments}"
+export MMM_PRODUCTION_EXTRA_STATIC="${MMM_PRODUCTION_EXTRA_STATIC:-$MMM_ROOT/repo/assets/downloaded}"
+export MMM_WORKING_REPO="${MMM_WORKING_REPO:-$MMM_ROOT/authentic-software-engineering-platform}"
+cd "$MMM_ROOT/magical-masters" && exec python3 scripts/production.py "$@"

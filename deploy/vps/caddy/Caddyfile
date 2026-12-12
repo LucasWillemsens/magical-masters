@@ -4,12 +4,12 @@
     http_port 8080
 }
 
-import /home/lucas/MMM/repo/var/deployments/routes.caddy
-import /home/lucas/MMM/magical-masters/var/deployments/routes.caddy
+import @MMM_ROOT@/repo/var/deployments/routes.caddy
+import @MMM_ROOT@/magical-masters/var/deployments/routes.caddy
 
 http://www.paintedpillars.com {
     handle_path /static/* {
-        root * /home/lucas/MMM/repo/var/deployments/production/staticfiles
+        root * @MMM_ROOT@/repo/var/deployments/production/staticfiles
         file_server
     }
     reverse_proxy 127.0.0.1:8000

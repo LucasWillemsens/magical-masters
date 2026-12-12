@@ -1,5 +1,5 @@
-tunnel: 4813d047-1a26-4b07-a6e1-a5ba11b719f0
-credentials-file: /home/lucas/.cloudflared/4813d047-1a26-4b07-a6e1-a5ba11b719f0.json
+tunnel: @TUNNEL_ID@
+credentials-file: @HOME@/.cloudflared/@TUNNEL_ID@.json
 ingress:
   - hostname: "*.paintedpillars.com"
     service: http://localhost:8080

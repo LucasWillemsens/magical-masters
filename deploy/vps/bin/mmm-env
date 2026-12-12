@@ -1,0 +1,8 @@
+# Sourced by the wrappers in this directory. The MMM root is the parent of
+# the magical-masters checkout holding this file; the optional
+# <root>/<wrapper>.env holds overrides only.
+MMM_ROOT=${MMM_ROOT:-$(cd "$(dirname "$(readlink -f "$0")")/../../../.." && pwd)}
+if [ -f "$MMM_ROOT/$(basename "$0").env" ]; then
+    set -a; . "$MMM_ROOT/$(basename "$0").env"; set +a
+fi
+export PATH="$MMM_ROOT/venv/bin:${PATH:-/usr/local/bin:/usr/bin:/bin}"
