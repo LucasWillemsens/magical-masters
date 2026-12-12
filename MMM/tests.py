@@ -22533,6 +22533,30 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         "Without gh the dashboard still renders, naming the pull-request"
                         " signals unavailable while the git signals still report.",
                     )
+                    with mock.patch.object(
+                        dashboard_data,
+                        "SESSION_REPORT_SCRIPT",
+                        Path("scripts/absent_session_report.py"),
+                    ):
+                        missing_tool_panel = problems_panel(
+                            self.client.get(dashboard_url).content.decode()
+                        )
+                    self.assertEqual(
+                        missing_tool_panel,
+                        {
+                            "clean": False,
+                            "groups": [
+                                {
+                                    "text": "Failure signals unavailable:"
+                                    " scripts/absent_session_report.py is missing from"
+                                    " the working repository",
+                                    "links": [],
+                                }
+                            ],
+                        },
+                        "Without the session report tooling the dashboard names the"
+                        " failure signals unavailable instead of claiming none.",
+                    )
 
                     page = self.client.get(dashboard_url).content.decode()
                     self.assertEqual(

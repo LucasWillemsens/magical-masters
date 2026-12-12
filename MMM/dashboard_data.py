@@ -1000,7 +1000,11 @@ def gh_executable():
 def failure_signals(max_age_hours=SESSION_LISTING_HOURS):
     session_report = scaffolding_tool("mmm_session_report", SESSION_REPORT_SCRIPT)
     if session_report is None:
-        return []
+        return [{
+            "label": "Failure signals",
+            "entries": [],
+            "unavailable": f"{SESSION_REPORT_SCRIPT} is missing from the working repository",
+        }]
     end_ms = int(now().timestamp() * 1000)
     start_ms = end_ms - max_age_hours * 3600 * 1000
     return session_report.failure_signals(
