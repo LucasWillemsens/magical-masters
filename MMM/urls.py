@@ -2,14 +2,16 @@ from django.urls import path
 
 from . import api_views
 from . import board_views
+from . import challenge_views
+from . import collection_views
 from . import dashboard_views
+from . import demo_views
 from . import idea_views
 from . import report_views
-from . import views
 
 app_name = "MMM"
 urlpatterns = [
-    path("admin/", views.index, name="index"),
+    path("admin/", collection_views.index, name="index"),
 
     path("dashboard/", dashboard_views.dashboard, name="dashboard"),
     path("dashboard/steering/", dashboard_views.saveSteering, name="saveSteering"),
@@ -48,17 +50,17 @@ urlpatterns = [
         name="sessionHistory",
     ),
 
-    path("", views.home, name="home"),
-    path("title/", views.titlePage, name="titlePage"),
-    path("play/", views.play, name="play"),
-    path("deck/", views.deckPage, name="deckPage"),
-    path("deck/team/", views.pickDeckTeam, name="pickDeckTeam"),
-    path("deck/name/", views.renameDeckPlayer, name="renameDeckPlayer"),
-    path("settings/", views.demoSettings, name="demoSettings"),
-    path("settings/zoom/", views.toggleCardZoom, name="toggleCardZoom"),
-    path("settings/hold/", views.setShortcutHold, name="setShortcutHold"),
-    path("settings/specials/", views.toggleSpecialsAutochoose, name="toggleSpecialsAutochoose"),
-    path("settings/sounds/", views.toggleSounds, name="toggleSounds"),
+    path("", demo_views.home, name="home"),
+    path("title/", demo_views.titlePage, name="titlePage"),
+    path("play/", demo_views.play, name="play"),
+    path("deck/", demo_views.deckPage, name="deckPage"),
+    path("deck/team/", demo_views.pickDeckTeam, name="pickDeckTeam"),
+    path("deck/name/", demo_views.renameDeckPlayer, name="renameDeckPlayer"),
+    path("settings/", demo_views.demoSettings, name="demoSettings"),
+    path("settings/zoom/", demo_views.toggleCardZoom, name="toggleCardZoom"),
+    path("settings/hold/", demo_views.setShortcutHold, name="setShortcutHold"),
+    path("settings/specials/", demo_views.toggleSpecialsAutochoose, name="toggleSpecialsAutochoose"),
+    path("settings/sounds/", demo_views.toggleSounds, name="toggleSounds"),
     path(
         "settings/user-reports/",
         report_views.toggleUserReports,
@@ -70,17 +72,17 @@ urlpatterns = [
     path("idea/", idea_views.captureUserIdea, name="captureUserIdea"),
     path("idea/edit/", idea_views.saveUserIdea, name="saveUserIdea"),
 
-    path("player/<int:player_id>/", views.viewPlayer, name="viewPlayer"),
+    path("player/<int:player_id>/", collection_views.viewPlayer, name="viewPlayer"),
 
-    path("card/<int:card_id>/", views.viewCard, name="viewCard"),
+    path("card/<int:card_id>/", collection_views.viewCard, name="viewCard"),
 
-    path("game/reset/", views.resetGames, name="resetGames"),
+    path("game/reset/", challenge_views.resetGames, name="resetGames"),
 
-    path("game/<int:game_id>/", views.viewGame, name="viewGame"),
-    path("game/initialize/", views.initializeGame, name="initializeGame"),
-    path("game/create/<int:player_id>/", views.createGame, name="createGame"),
-    path("game/<int:game_id>/<int:player_id>/", views.viewGameAsPlayer, name="viewGameAsPlayer"),
-    path("game/<int:game_id>/<int:player_id>/confirm", views.confirmChallenge, name="confirmChallenge"),
+    path("game/<int:game_id>/", challenge_views.viewGame, name="viewGame"),
+    path("game/initialize/", challenge_views.initializeGame, name="initializeGame"),
+    path("game/create/<int:player_id>/", challenge_views.createGame, name="createGame"),
+    path("game/<int:game_id>/<int:player_id>/", challenge_views.viewGameAsPlayer, name="viewGameAsPlayer"),
+    path("game/<int:game_id>/<int:player_id>/confirm", challenge_views.confirmChallenge, name="confirmChallenge"),
     path("game/<int:game_id>/board/<int:player_id>/", board_views.viewBoard, name="viewBoard"),
     path("game/<int:game_id>/board/<int:player_id>/action/", board_views.boardAction, name="boardAction"),
     path("game/<int:game_id>/result/<int:player_id>/", board_views.viewResult, name="viewResult"),
