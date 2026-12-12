@@ -119,7 +119,7 @@ After a reboot, the `mmm-production` user unit runs
 starts survives the unit). It rebuilds the recorded source, because the
 recorded server is dead. Its output is in
 `journalctl --user -u mmm-production`. Caddy, the tunnel, and the PR-sync
-timers are described in `scripts/pr_environments.md` (Host setup); the
+timer are described in `scripts/pr_environments.md` (Host setup); the
 `mmm-opencode` unit serves OpenCode from the scaffolding checkout, so the
 hosted dashboard's session panels and prompt actions reach it on the same
 host.
@@ -131,7 +131,7 @@ checkout, its database, and its tunnel credentials
 1. Point DNS back at the WSL tunnel. See the DNS route gotcha in
    `scripts/pr_environments.md` and use the WSL tunnel's ID.
 2. On the VPS, stop the timers (`systemctl --user disable --now
-   mmm-pr-sync.timer mmm-pr-sync-mm.timer`) and production (`bin/production stop`).
+   mmm-pr-sync-mm.timer`) and production (`bin/production stop`).
 3. Copy the VPS `production/db.sqlite3` to WSL with SQLite's backup API,
    not a raw copy of the live file.
 4. On WSL, boot Caddy and cloudflared and run that checkout's manager

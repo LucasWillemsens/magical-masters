@@ -15,14 +15,13 @@ Nothing names a user or a fixed path: the wrappers resolve the MMM root as the p
 | File | Installs to | Purpose |
 | --- | --- | --- |
 | `bin/production` | runs in place | `scripts/production.py` from `magical-masters/` against `repo/var/deployments` (production slot), extra static `repo/assets/downloaded`, `MMM_WORKING_REPO` = the scaffolding checkout |
-| `bin/pr-environments` | runs in place | `scripts/pr_environments.py` from `repo/` with its defaults (`pr-<n>`, ports 8100+) |
 | `bin/pr-environments-mm` | runs in place | `scripts/pr_environments.py` from `magical-masters/` (`mm-pr-<n>`, ports 8500+, own state dir) |
 | `bin/mmm-env` | sourced | MMM root, optional `<root>/<wrapper>.env` overrides, venv first on `PATH` |
-| `caddy/Caddyfile` | `~/.config/caddy/Caddyfile` | `:8080` proxy: both managers' `routes.caddy` plus the `www` production block |
+| `caddy/Caddyfile` | `~/.config/caddy/Caddyfile` | `:8080` proxy: the magical-masters `routes.caddy` plus the `www` production block |
 | `cloudflared/config.yml` | `~/.cloudflared/config.yml` | tunnel `mmm-vps`, `*.paintedpillars.com` → `:8080` (`MMM_TUNNEL_ID` overrides the ID at install) |
-| `systemd/mmm-*` | `~/.config/systemd/user/` | `mmm-caddy`, `mmm-tunnel`, `mmm-opencode`, `mmm-production` (deploy on boot), `mmm-pr-sync{,-mm}` service + 5-minute timer |
+| `systemd/mmm-*` | `~/.config/systemd/user/` | `mmm-caddy`, `mmm-tunnel`, `mmm-opencode`, `mmm-production` (deploy on boot), `mmm-pr-sync-mm` service + 5-minute timer |
 
-The oneshot units that start servers (`mmm-production`, both syncs) and `mmm-opencode` (whose agents run the managers) carry `KillMode=process`: with the default, the servers they spawn die when the unit stops.
+The oneshot units that start servers (`mmm-production`, `mmm-pr-sync-mm`) and `mmm-opencode` (whose agents run the managers) carry `KillMode=process`: with the default, the servers they spawn die when the unit stops.
 
 An override file, e.g. `<root>/production.env`, is optional and holds only settings that differ from the wrapper defaults (`KEY=value` lines, mode 600).
 
@@ -32,7 +31,7 @@ An override file, e.g. `<root>/production.env`, is optional and holds only setti
 apt install caddy cloudflared       # Caddy from its official apt repo (Ubuntu's 2.6 rejects an empty routes import), cloudflared from Cloudflare's
 loginctl enable-linger <user>       # user services start on boot and survive logout
 <root>/venv/bin/python -m playwright install-deps chromium   # after install.sh created the venv
-ufw allow OpenSSH && ufw enable     # 8000, 8080, 81xx, 85xx bind on all interfaces and stay closed
+ufw allow OpenSSH && ufw enable     # 8000, 8080, 85xx bind on all interfaces and stay closed
 ```
 
 ## Install (as the serving user, idempotent)
@@ -43,4 +42,4 @@ Prerequisites: the three checkouts above, `gh auth login` and a git identity in 
 <root>/magical-masters/deploy/vps/install.sh [--no-start]
 ```
 
-It creates the venv when missing, renders the Caddyfile, the cloudflared config, and the units, enables them, and starts them (production `--no-block`). Re-run it after changing a template, then `systemctl --user restart <unit>` for each changed service. Check with `systemctl --user is-active mmm-caddy mmm-tunnel mmm-opencode mmm-production mmm-pr-sync.timer mmm-pr-sync-mm.timer`; logs with `journalctl --user -u <unit>`.
+It creates the venv when missing, renders the Caddyfile, the cloudflared config, and the units, enables them, and starts them (production `--no-block`). Re-run it after changing a template, then `systemctl --user restart <unit>` for each changed service. Check with `systemctl --user is-active mmm-caddy mmm-tunnel mmm-opencode mmm-production mmm-pr-sync-mm.timer`; logs with `journalctl --user -u <unit>`.

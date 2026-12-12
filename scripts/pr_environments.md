@@ -141,24 +141,18 @@ The wrappers, Caddyfile, cloudflared config, and `mmm-*` `systemd --user`
 units below are templates in `deploy/vps/`, rendered with the resolved MMM
 root and `$HOME` by its `install.sh` (install steps in its README).
 
-Each game repository has its own manager on the VPS, with its own state,
-ports, and routes file:
+The VPS runs one manager:
 
 | Repository | Manager checkout | PR hostname | Ports | Run command (from the MMM root) |
 | --- | --- | --- | --- | --- |
-| megans-magische-meesters | `repo/` | `pr-<n>.paintedpillars.com` | 8100+ | `magical-masters/deploy/vps/bin/pr-environments <command>` |
 | magical-masters | `magical-masters/` | `mm-pr-<n>.paintedpillars.com` | 8500+ | `magical-masters/deploy/vps/bin/pr-environments-mm <command>` |
 
-`bin/pr-environments` runs the megans manager from `repo/` with its
-defaults. `bin/pr-environments-mm` sets `MMM_PR_HOST_PREFIX=mm-pr`,
+`bin/pr-environments-mm` sets `MMM_PR_HOST_PREFIX=mm-pr`,
 `MMM_PR_PORT_START=8500`,
 `MMM_PR_DEPLOYMENTS_DIR=<root>/magical-masters/var/deployments`, and
 `MMM_PR_EXTRA_STATIC=<root>/repo/assets/downloaded` (an optional
 `<root>/pr-environments-mm.env` overrides them) and runs the
-magical-masters manager. Both put the venv Python first on `PATH`. The two repositories number
-their PRs independently, so the `mm-pr` prefix keeps hostnames apart. Once
-megans-magische-meesters retires, magical-masters can return to the
-default `pr` prefix.
+magical-masters manager with the venv Python first on `PATH`.
 
 1. **Caddy** runs as the `mmm-caddy` user unit:
    `caddy run --config ~/.config/caddy/Caddyfile --watch`, so
@@ -174,7 +168,6 @@ default `pr` prefix.
        http_port 8080
    }
 
-   import <root>/repo/var/deployments/routes.caddy
    import <root>/magical-masters/var/deployments/routes.caddy
 
    http://www.paintedpillars.com {
@@ -187,7 +180,7 @@ default `pr` prefix.
    ```
 
    The `www` block is production's (see `scripts/production.md`); PR routes
-   never touch it. Each manager rewrites its own `routes.caddy` on every
+   never touch it. The manager rewrites its `routes.caddy` on every
    sync.
 
 2. **Cloudflare Tunnel** `mmm-vps`, ID `4813d047-1a26-4b07-a6e1-a5ba11b719f0`,
@@ -215,7 +208,7 @@ default `pr` prefix.
    and `*.paintedpillars.com` point to
    `4813d047-1a26-4b07-a6e1-a5ba11b719f0.cfargotunnel.com`. Cloudflare's
    Universal SSL covers the apex and one-level subdomains, exactly the
-   `pr-<n>` and `mm-pr-<n>` shape. **Gotcha:**
+   `mm-pr-<n>` shape. **Gotcha:**
    `cloudflared tunnel route dns <name> <host>` ignores the tunnel name
    when the local `~/.cloudflared/config.yml` names another tunnel; it
    routes to that config's tunnel instead (the 2026-12-12 cutover briefly
@@ -227,28 +220,27 @@ default `pr` prefix.
    cloudflared --config /tmp/route.yml tunnel route dns --overwrite-dns <id> <host>
    ```
 
-3. **Periodic sync.** The user units `mmm-pr-sync.timer` →
-   `mmm-pr-sync.service` (megans) and `mmm-pr-sync-mm.timer` →
-   `mmm-pr-sync-mm.service` (magical-masters) run every 5 minutes. Both
-   oneshot services carry `KillMode=process`: with systemd's default, the
+3. **Periodic sync.** The user unit `mmm-pr-sync-mm.timer` →
+   `mmm-pr-sync-mm.service` runs every 5 minutes. The
+   oneshot service carries `KillMode=process`: with systemd's default, the
    runserver processes a sync starts are killed when the oneshot ends, so
    the environment stays recorded `ready` but answers 502. To trigger a
-   sync by hand, run the repository's command above with `sync`, or
-   `systemctl --user start mmm-pr-sync.service` / `mmm-pr-sync-mm.service`.
+   sync by hand, run the command above with `sync`, or
+   `systemctl --user start mmm-pr-sync-mm.service`.
 
 4. **Reboot.** With linger on, the user manager starts at boot, and Caddy,
-   the tunnel, OpenCode, both timers, and `mmm-production` come up without a
+   the tunnel, OpenCode, the sync timer, and `mmm-production` come up without a
    login. PR environments lost their processes, and the next timer run
    rebuilds each open PR's dead server.
 
-5. **Firewall.** ufw allows only SSH. Ports 8000, 8080, 81xx, and 85xx bind
+5. **Firewall.** ufw allows only SSH. Ports 8000, 8080, and 85xx bind
    on all interfaces and must stay unreachable from outside.
 
 6. **Secrets** live outside the repositories: the gh token in the serving
    user's `~/.config/gh/hosts.yml`, the tunnel credentials and `cert.pem`
    under `~/.cloudflared`, the OpenCode provider credentials in its local
    store (`opencode auth import`),
-   and the per-PR Django secret keys in each manager's gitignored
+   and the per-PR Django secret keys in the manager's gitignored
    `var/deployments/state.json`. The managers never print secret values,
    and PR comments contain only the failure message line.
 
@@ -271,12 +263,12 @@ PR builds do not), and the Host setup above is in place.
 2. **Direct server.** `curl -s -o /dev/null -w "%{http_code}\n" http://127.0.0.1:<port>/MMM/title/`
    must return 200 (the PR environment binds its own port; the bare `/`
    redirects to the game mount).
-3. **Proxy routing.** `curl -s -H "Host: pr-<n>.paintedpillars.com" -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8080/MMM/title/`
+3. **Proxy routing.** `curl -s -H "Host: mm-pr-<n>.paintedpillars.com" -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8080/MMM/title/`
    must return 200 through Caddy, served by the PR environment's port, while
    `curl -s -H "Host: www.paintedpillars.com" -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8080/MMM/title/`
    stays on production's block. No Caddy or tunnel change was made per PR.
 4. **Tunnel end to end.** On a phone or another network, open
-   `https://pr-<n>.paintedpillars.com/MMM/`: the title page renders with its
+   `https://mm-pr-<n>.paintedpillars.com/MMM/`: the title page renders with its
    downloaded background art (`/static/woodtextureorangedark2.jpg` returns
    200), static CSS and JS load, and starting the demo battle works. In the
    browser devtools the `sessionid` Set-Cookie has no `Domain` attribute and

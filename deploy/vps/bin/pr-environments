@@ -1,4 +1,0 @@
-#!/bin/sh
-# PR-environment manager for megans-magische-meesters PRs (pr-<n>, ports 8100+), run from the repo/ checkout with its defaults.
-. "$(dirname "$(readlink -f "$0")")/mmm-env"
-cd "$MMM_ROOT/repo" && exec python3 scripts/pr_environments.py "$@"

@@ -46,11 +46,11 @@ done
 [ -f "$HOME/.cloudflared/$tunnel_id.json" ] || echo "install.sh: warning: tunnel credentials $HOME/.cloudflared/$tunnel_id.json missing" >&2
 [ "$(loginctl show-user "$(id -un)" -p Linger --value 2>/dev/null)" = yes ] || echo "install.sh: warning: linger is off; services stop at logout and skip boot (root step)" >&2
 
-services="mmm-caddy mmm-tunnel mmm-opencode mmm-production mmm-pr-sync.timer mmm-pr-sync-mm.timer"
+services="mmm-caddy mmm-tunnel mmm-opencode mmm-production mmm-pr-sync-mm.timer"
 systemctl --user daemon-reload
 systemctl --user enable $services
 if [ "${1:-}" != "--no-start" ]; then
-    systemctl --user start mmm-caddy mmm-tunnel mmm-opencode mmm-pr-sync.timer mmm-pr-sync-mm.timer
+    systemctl --user start mmm-caddy mmm-tunnel mmm-opencode mmm-pr-sync-mm.timer
     systemctl --user start --no-block mmm-production
 fi
 systemctl --user is-active $services || true

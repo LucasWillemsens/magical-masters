@@ -4,7 +4,6 @@
     http_port 8080
 }
 
-import @MMM_ROOT@/repo/var/deployments/routes.caddy
 import @MMM_ROOT@/magical-masters/var/deployments/routes.caddy
 
 http://www.paintedpillars.com {
