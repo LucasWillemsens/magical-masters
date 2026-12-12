@@ -1,6 +1,7 @@
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import shutil
 import sqlite3
@@ -888,21 +889,31 @@ def failure_signals(max_age_hours=SESSION_LISTING_HOURS):
     )
 
 
+def production_manager():
+    return Path(
+        os.environ.get("MMM_PRODUCTION_MANAGER")
+        or Path(settings.BASE_DIR) / "scripts" / "production.py"
+    )
+
+
 def production_deploy_command():
-    return [sys.executable, "scripts/production.py", "deploy"]
+    return [sys.executable, str(production_manager()), "deploy"]
 
 
 def deploy_production():
-    repo = working_repo()
-    if not repo.is_dir():
-        raise ValueError("The working repository does not exist; the deploy manager cannot run from it.")
-    deploy_directory = repo / "var" / "deployments" / "production"
+    manager = production_manager()
+    if not manager.is_file():
+        raise ValueError(f"The production deploy manager {manager} does not exist.")
+    deployments_directory = os.environ.get("MMM_PRODUCTION_DEPLOYMENTS_DIR")
+    deploy_directory = (
+        Path(deployments_directory) if deployments_directory else working_repo() / "var" / "deployments"
+    ) / "production"
     deploy_directory.mkdir(parents=True, exist_ok=True)
     log_handle = open(deploy_directory / "deploy.log", "a")
     try:
         subprocess.Popen(
             production_deploy_command(),
-            cwd=repo,
+            cwd=manager.parent.parent,
             stdout=log_handle,
             stderr=subprocess.STDOUT,
             start_new_session=True,
