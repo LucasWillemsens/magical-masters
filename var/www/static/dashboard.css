@@ -1,0 +1,1417 @@
+:root {
+    --dashboard-accent: #2d4a2d;
+    --dashboard-accent-soft: #e6efe6;
+    --dashboard-done-tint: #e2f0e2;
+    --dashboard-panel: #ffffff;
+    --dashboard-border: #d8d8d8;
+    --dashboard-muted: #666666;
+    --dashboard-nav: #f0f0f0;
+    --dashboard-danger: #a03123;
+    --dashboard-danger-soft: #f6e7e2;
+}
+
+body.dashboardPage {
+    display: block;
+    padding: 0;
+    margin: 0;
+}
+
+.dashboardMain {
+    padding: 1.25rem 1.5rem;
+}
+
+.dashboardSectionLinks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin: 0 0 0.8rem 0;
+}
+
+.dashboardSectionLink {
+    padding: 0.35rem 0.85rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 999px;
+    background: var(--dashboard-panel);
+    font: inherit;
+    font-size: 0.85rem;
+    font-weight: 600;
+    color: var(--dashboard-accent);
+    cursor: pointer;
+}
+
+.dashboardSectionLink:hover {
+    border-color: var(--dashboard-accent);
+    background: var(--dashboard-accent-soft);
+}
+
+.dashboardSection {
+    margin-bottom: 2rem;
+}
+
+body.dashboardTabsEnabled .dashboardSection {
+    display: none;
+}
+
+body.dashboardTabsEnabled .dashboardSection.active {
+    display: block;
+}
+
+.dashboardSection h2 {
+    margin: 0 0 0.25rem 0;
+}
+
+.dashboardSection > p {
+    color: var(--dashboard-muted);
+    margin-top: 0.25rem;
+}
+
+.dashboardOverviewModes {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr));
+    gap: 1rem;
+    margin-top: 1rem;
+    align-items: stretch;
+    min-height: calc(100vh - 11rem);
+}
+
+.dashboardModeSummary {
+    display: flex;
+    flex-direction: column;
+    gap: 1rem;
+    padding: 1.1rem 1.25rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 8px;
+    background: var(--dashboard-panel);
+    cursor: pointer;
+}
+
+.dashboardModeSummary:hover {
+    border-color: var(--dashboard-accent);
+    background: var(--dashboard-accent-soft);
+}
+
+.dashboardModeHead {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding-bottom: 0.4rem;
+    border-bottom: 2px solid var(--dashboard-accent);
+}
+
+.dashboardModeTitle {
+    margin: 0;
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: var(--dashboard-accent);
+}
+
+.dashboardModeGoal {
+    padding: 0;
+    border: none;
+    background: transparent;
+    font: inherit;
+    cursor: pointer;
+    text-align: left;
+}
+
+.dashboardModeGoal:hover {
+    text-decoration: underline;
+}
+
+.dashboardOverviewGoal {
+    margin-bottom: 0.75rem;
+}
+
+.dashboardOverviewGoalName {
+    color: var(--goal-color, var(--dashboard-accent));
+    font-weight: 700;
+}
+
+.dashboardOverviewSubgoals {
+    margin: 0.2rem 0 0 0;
+    padding: 0.15rem 0 0.15rem 0.75rem;
+    list-style: none;
+    border-left: 3px solid var(--goal-color, var(--dashboard-border));
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+}
+
+.dashboardOverviewSubgoalName {
+    color: var(--subgoal-color, var(--dashboard-muted));
+    font-size: 0.85rem;
+}
+
+.dashboardOverviewSubgoal[data-state="wip"] .dashboardOverviewSubgoalName {
+    font-weight: 700;
+}
+
+.dashboardOverviewSubgoal[data-state="done"] .dashboardOverviewSubgoalName {
+    opacity: 0.55;
+}
+
+.dashboardOverviewSessions {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.dashboardModePath {
+    margin-left: 0.35rem;
+    color: var(--dashboard-muted);
+    font-size: 0.75rem;
+    font-family: ui-monospace, monospace;
+}
+
+.dashboardModeSession {
+    color: var(--dashboard-accent);
+    font-weight: 600;
+}
+
+.dashboardModeSession:hover {
+    text-decoration: underline;
+}
+
+.dashboardModeTime {
+    margin-left: 0.4rem;
+    color: var(--dashboard-muted);
+    font-size: 0.75rem;
+}
+
+.dashboardModeQuote {
+    margin: 0;
+    padding-left: 0.5rem;
+    border-left: 3px solid var(--dashboard-accent);
+    font-style: italic;
+    overflow-wrap: anywhere;
+}
+
+.dashboardOverviewCriticism {
+    margin-bottom: 0.75rem;
+}
+
+.dashboardOverviewCriticismTitle {
+    margin: 0 0 0.3rem 0;
+    font-size: 0.78rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--dashboard-danger);
+}
+
+.dashboardOverviewCandidates {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+}
+
+.dashboardOverviewCandidate {
+    padding: 0.35rem 0.5rem;
+    border-left: 3px solid var(--dashboard-danger);
+    background: var(--dashboard-danger-soft);
+    overflow-wrap: anywhere;
+}
+
+.dashboardOverviewCandidateTitle {
+    font-weight: 600;
+}
+
+.dashboardOverviewMemoryEntry {
+    margin-bottom: 0.6rem;
+}
+
+.dashboardOverviewMemoryEntry .dashboardTreePath {
+    margin: 0 0 0.1rem 0;
+    padding: 0;
+}
+
+.dashboardOverviewMemoryText {
+    margin: 0;
+    padding-left: 0.5rem;
+    border-left: 3px solid var(--dashboard-accent);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 0.85rem;
+}
+
+.dashboardEmpty {
+    color: var(--dashboard-muted);
+}
+
+.dashboardSavedNote {
+    margin: 0 0 1rem 0;
+    padding: 0.6rem 0.9rem;
+    border: 1px solid var(--dashboard-accent);
+    border-radius: 6px;
+    background: var(--dashboard-accent-soft);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.dashboardErrorNote {
+    margin: 0 0 0.8rem 0;
+    padding: 0.6rem 0.9rem;
+    border: 1px solid var(--dashboard-danger);
+    border-radius: 6px;
+    background: var(--dashboard-danger-soft);
+    color: var(--dashboard-danger);
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.dashboardItem {
+    background: var(--dashboard-panel);
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    margin-bottom: 0.5rem;
+}
+
+.dashboardItemRow {
+    display: flex;
+    align-items: flex-start;
+}
+
+.dashboardItemRow .dashboardItem {
+    flex: 1;
+    min-width: 0;
+}
+
+.dashboardItemRow .dashboardPriorityForm {
+    padding: 0.55rem 0 0 0.5rem;
+}
+
+.dashboardMemoryRow .dashboardMemorySelect {
+    margin: 0.6rem 0.25rem 0 0.75rem;
+}
+
+.dashboardMemorySelect {
+    flex: none;
+    width: 0.95rem;
+    height: 0.95rem;
+    accent-color: var(--dashboard-accent);
+    cursor: pointer;
+}
+
+.dashboardPriorityForm {
+    display: inline-flex;
+    align-items: center;
+    margin: 0;
+    padding: 0.1rem;
+}
+
+.dashboardPriorityToggle {
+    width: 0.95rem;
+    height: 0.95rem;
+    margin: 0;
+    accent-color: var(--dashboard-accent);
+    cursor: pointer;
+}
+
+.dashboardCandidateHead {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.dashboardPriorityItem {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    padding: 0.55rem 0.75rem;
+    margin-bottom: 0.5rem;
+    border: 1px solid var(--dashboard-accent);
+    border-radius: 6px;
+    background: var(--dashboard-accent-soft);
+    overflow-wrap: anywhere;
+}
+
+.dashboardPriorityHead {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+}
+
+.dashboardPriorityTitle {
+    font-weight: 700;
+    color: var(--dashboard-accent);
+}
+
+.dashboardPriorityItem .dashboardTreePath {
+    margin: 0;
+    padding: 0;
+}
+
+.dashboardPriorityItem .dashboardCandidateBody {
+    max-height: 8rem;
+}
+
+.dashboardItem summary {
+    padding: 0.5rem 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+    overflow-wrap: anywhere;
+}
+
+.dashboardItemContent {
+    margin: 0;
+    padding: 0.75rem;
+    border-top: 1px solid var(--dashboard-border);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 24rem;
+    overflow-y: auto;
+    font-size: 0.85rem;
+    font-family: ui-monospace, monospace;
+}
+
+.dashboardTreePath {
+    margin: 0;
+    padding: 0.5rem 0.75rem 0 0.75rem;
+    color: var(--dashboard-muted);
+    font-size: 0.75rem;
+    font-family: ui-monospace, monospace;
+    overflow-wrap: anywhere;
+}
+
+.dashboardDoneSessions {
+    margin: 0;
+    padding: 0.5rem 0.75rem 0 1.35rem;
+    border-top: 1px solid var(--dashboard-border);
+}
+
+.dashboardDoneSessions li {
+    margin-bottom: 0.3rem;
+    overflow-wrap: anywhere;
+}
+
+.dashboardDoneSessionTime {
+    color: var(--dashboard-muted);
+    font-size: 0.75rem;
+}
+
+.dashboardDoneChildren {
+    margin: 0 0.75rem 0.5rem 0.75rem;
+}
+
+.dashboardMindmapLayout {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: stretch;
+    gap: 0.9rem;
+    margin-top: 1rem;
+}
+
+.dashboardMindmap {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    align-content: flex-start;
+    gap: 0.6rem;
+    flex: 1;
+    min-width: 18rem;
+    min-height: 5rem;
+    padding: 0.75rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    background: var(--dashboard-panel);
+}
+
+.dashboardMindmapControls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.6rem;
+    margin-top: 1rem;
+}
+
+.dashboardMindmapBreadcrumb {
+    flex: 1;
+    min-width: 0;
+    margin-bottom: 0;
+}
+
+.dashboardMindmapLevelSelect {
+    padding: 0.35rem 0.5rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    background: var(--dashboard-panel);
+    font: inherit;
+    font-size: 0.85rem;
+    cursor: pointer;
+}
+
+.dashboardMindmapNewGoalForm {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0;
+}
+
+.dashboardMindmapNewGoalForm input[type="text"] {
+    padding: 0.35rem 0.5rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    font: inherit;
+    font-size: 0.85rem;
+}
+
+.dashboardMindmapForm,
+.dashboardMindmapDeleteForm {
+    display: none;
+}
+
+.dashboardMindmapChildren {
+    display: none;
+}
+
+.dashboardMindmapNode {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    padding: calc(0.28rem * var(--node-scale, 1)) calc(0.65rem * var(--node-scale, 1));
+    border: 1px solid rgba(0, 0, 0, 0.25);
+    border-radius: 999px;
+    background: var(--node-color, #8f95a3);
+    color: #ffffff;
+    font-size: calc(0.8rem * var(--node-scale, 1));
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+}
+
+.dashboardMindmapNode[hidden] {
+    display: none;
+}
+
+.dashboardMindmapNode[draggable="true"] {
+    cursor: grab;
+}
+
+.dashboardMindmapNode[draggable="true"]:active {
+    cursor: grabbing;
+}
+
+.dashboardMindmapNode[data-state="wip"] {
+    border-color: var(--dashboard-accent);
+    border-style: solid;
+}
+
+.dashboardMindmapNode[data-state="done"] {
+    background: var(--dashboard-done-tint);
+    color: var(--dashboard-accent);
+    opacity: 0.85;
+}
+
+.dashboardMindmapSelect {
+    flex: none;
+    width: 0.85rem;
+    height: 0.85rem;
+    margin: 0;
+    accent-color: var(--dashboard-accent);
+    cursor: pointer;
+}
+
+.dashboardMindmapDeeper {
+    flex: none;
+    padding: 0 0.15rem;
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+    opacity: 0.75;
+}
+
+.dashboardMindmapDeeper:hover {
+    opacity: 1;
+    text-decoration: underline;
+}
+
+.dashboardMindmapNode.dashboardMindmapSelected {
+    outline: 3px solid var(--dashboard-danger);
+    outline-offset: 1px;
+}
+
+.dashboardMindmapOpen {
+    outline: 3px solid var(--dashboard-accent);
+    outline-offset: 1px;
+}
+
+.dashboardMindmapDelete {
+    padding: 0.5rem 1rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    background: var(--dashboard-accent-soft);
+    font: inherit;
+    cursor: pointer;
+}
+
+.dashboardMindmapDelete:hover:not(:disabled) {
+    background: var(--dashboard-accent);
+    color: #ffffff;
+}
+
+.dashboardMindmapDelete:disabled {
+    background: var(--dashboard-nav);
+    color: var(--dashboard-muted);
+    cursor: not-allowed;
+}
+
+.dashboardMindmapRoot {
+    border-color: var(--dashboard-accent);
+    font-size: calc(1.05rem * var(--node-scale, 1));
+}
+
+.dashboardGoalDetail {
+    flex-basis: 24rem;
+    flex-grow: 0;
+    align-self: flex-start;
+    position: sticky;
+    top: 1rem;
+    background: var(--dashboard-panel);
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    padding: 0.9rem 1rem;
+    max-height: calc(100vh - 2.5rem);
+    overflow-y: auto;
+}
+
+.dashboardGoalDetailPlaceholder {
+    margin: 0;
+    color: var(--dashboard-muted);
+}
+
+.dashboardBreadcrumbs {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.3rem;
+    margin-bottom: 0.4rem;
+    font-size: 0.8rem;
+    color: var(--dashboard-muted);
+    font-family: ui-monospace, monospace;
+    overflow-wrap: anywhere;
+}
+
+.dashboardBreadcrumb {
+    font: inherit;
+    color: inherit;
+}
+
+button.dashboardBreadcrumbJump {
+    border: none;
+    padding: 0;
+    background: transparent;
+    color: var(--dashboard-accent);
+    font: inherit;
+    text-decoration: underline;
+    cursor: pointer;
+}
+
+button.dashboardBreadcrumbBlocked {
+    border: none;
+    padding: 0;
+    background: transparent;
+    color: var(--dashboard-muted);
+    font: inherit;
+    cursor: not-allowed;
+}
+
+.dashboardBreadcrumbSeparator {
+    color: var(--dashboard-muted);
+}
+
+.dashboardGoalDetailName {
+    margin: 0 0 0.3rem 0;
+    color: var(--dashboard-accent);
+    overflow-wrap: anywhere;
+}
+
+.dashboardGoalDetailState {
+    margin: 0 0 0.5rem 0;
+    font-size: 0.75rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--dashboard-muted);
+}
+
+.dashboardGoalDetail .dashboardItemContent {
+    max-height: 20rem;
+}
+
+.dashboardGoalDetailMissing {
+    margin: 0.4rem 0 0 0;
+    color: var(--dashboard-muted);
+    font-style: italic;
+}
+
+.dashboardGoalSessions {
+    margin-top: 0.7rem;
+    padding-top: 0.5rem;
+    border-top: 1px solid var(--dashboard-border);
+}
+
+.dashboardGoalSessions h4 {
+    margin: 0 0 0.3rem 0;
+    color: var(--dashboard-accent);
+    font-size: 0.85rem;
+}
+
+.dashboardGoalSessionList {
+    margin: 0;
+    padding-left: 1.1rem;
+}
+
+.dashboardGoalSessionList li {
+    margin-bottom: 0.3rem;
+    overflow-wrap: anywhere;
+}
+
+.dashboardGoalSessionList a {
+    color: var(--dashboard-accent);
+    font-weight: 600;
+}
+
+.dashboardGoalSessionTime {
+    margin-left: 0.4rem;
+    color: var(--dashboard-muted);
+    font-size: 0.75rem;
+}
+
+.dashboardTableWrap {
+    background: var(--dashboard-panel);
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    overflow-x: auto;
+}
+
+.dashboardSessions,
+.dashboardUsage {
+    border-collapse: collapse;
+    width: 100%;
+    font-size: 0.85rem;
+}
+
+.dashboardSessions th,
+.dashboardSessions td,
+.dashboardUsage th,
+.dashboardUsage td {
+    padding: 0.45rem 0.6rem;
+    border-bottom: 1px solid var(--dashboard-border);
+    text-align: left;
+    vertical-align: top;
+}
+
+.dashboardSessions th,
+.dashboardUsage th {
+    background: var(--dashboard-accent-soft);
+}
+
+.dashboardSessions tr:last-child td,
+.dashboardUsage tr:last-child td {
+    border-bottom: none;
+}
+
+.dashboardSessionsOlder {
+    margin: 0.6rem 0 0 0;
+}
+
+.dashboardSessionsOlder a {
+    color: var(--dashboard-accent);
+    font-weight: 600;
+}
+
+.dashboardRunningSessions {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.dashboardRunningSession {
+    overflow-wrap: anywhere;
+}
+
+.dashboardRunningSessionMeta {
+    margin-left: 0.4rem;
+    color: var(--dashboard-muted);
+    font-size: 0.75rem;
+}
+
+.dashboardModeRunning {
+    margin-left: 0.4rem;
+    padding: 0.05rem 0.4rem;
+    border-radius: 999px;
+    background: var(--dashboard-danger-soft);
+    color: var(--dashboard-danger);
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
+
+.dashboardParkedQuestions {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.dashboardParkedQuestion {
+    overflow-wrap: anywhere;
+}
+
+.dashboardParkedQuestion .dashboardTreePath {
+    display: inline;
+    margin: 0 0 0 0.35rem;
+    padding: 0;
+}
+
+.dashboardParkedGoal {
+    color: var(--dashboard-accent);
+    font-weight: 700;
+}
+
+.dashboardParkedQuestionText {
+    margin: 0;
+    padding-left: 0.5rem;
+    border-left: 3px solid var(--dashboard-accent);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 0.85rem;
+}
+
+.dashboardParkedReply {
+    display: inline-block;
+    margin-top: 0.2rem;
+    color: var(--dashboard-accent);
+    font-size: 0.85rem;
+    font-weight: 600;
+}
+
+.dashboardParkedReply:hover {
+    text-decoration: underline;
+}
+
+.dashboardUsageLimits {
+    margin-top: 0.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+}
+
+.dashboardUsageWorkspaceHead {
+    margin: 0;
+}
+
+.dashboardUsageWorkspace {
+    color: var(--dashboard-accent);
+    font-weight: 600;
+}
+
+.dashboardUsageWorkspace:hover {
+    text-decoration: underline;
+}
+
+.dashboardUsageMeter {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.dashboardUsageMeterLabel {
+    min-width: 4.5rem;
+    font-weight: 600;
+    color: var(--dashboard-accent);
+}
+
+.dashboardUsageMeterBar {
+    flex: none;
+    width: 9rem;
+    height: 0.5rem;
+    border-radius: 999px;
+    background: var(--dashboard-nav);
+    overflow: hidden;
+}
+
+.dashboardUsageMeterFill {
+    display: block;
+    width: var(--meter-fill, 0%);
+    height: 100%;
+    border-radius: inherit;
+    background: var(--dashboard-accent);
+}
+
+.dashboardUsageMeterPercent {
+    font-weight: 700;
+}
+
+.dashboardUsageMeterResets {
+    color: var(--dashboard-muted);
+    font-size: 0.8rem;
+}
+
+.dashboardUsageMeterLimited .dashboardUsageMeterFill {
+    background: var(--dashboard-danger);
+}
+
+.dashboardUsageMeterLimited .dashboardUsageMeterPercent,
+.dashboardUsageMeterLimited .dashboardUsageMeterResets {
+    color: var(--dashboard-danger);
+    font-weight: 600;
+}
+
+.dashboardUsageBudget {
+    margin: 0;
+    color: var(--dashboard-muted);
+    font-size: 0.85rem;
+}
+
+.dashboardUsageProvider {
+    margin: 0.9rem 0 0.4rem 0;
+    color: var(--dashboard-accent);
+    font-size: 0.85rem;
+}
+
+.dashboardSummary {
+    white-space: pre-line;
+    max-width: 24rem;
+    color: var(--dashboard-muted);
+}
+
+.dashboardSessionLink {
+    color: var(--dashboard-accent);
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.dashboardOperationalTop,
+.dashboardPromptRow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.9rem;
+    align-items: stretch;
+    margin-bottom: 1rem;
+}
+
+.dashboardOperationalPanel {
+    flex: var(--panel-share, 1) 1 calc(var(--panel-share, 1) * 12rem);
+    min-width: 12rem;
+    padding: 0.75rem 0.9rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    background: var(--dashboard-panel);
+    overflow-wrap: anywhere;
+}
+
+.dashboardOperationalPanel h3 {
+    margin-top: 0;
+}
+
+.dashboardOpenChangeList {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    font-family: ui-monospace, monospace;
+    font-size: 0.85rem;
+}
+
+.dashboardOpenChange {
+    display: flex;
+    align-items: baseline;
+    gap: 0.5rem;
+}
+
+.dashboardOpenChangeState {
+    flex: none;
+    padding: 0.05rem 0.4rem;
+    border-radius: 999px;
+    background: var(--dashboard-danger-soft);
+    color: var(--dashboard-danger);
+    font-weight: 700;
+    font-size: 0.7rem;
+}
+
+.dashboardPullRequestList,
+.dashboardProblemList {
+    margin: 0 0 0.6rem 0;
+    padding: 0;
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+}
+
+.dashboardPullRequest,
+.dashboardProblemGroup {
+    overflow-wrap: anywhere;
+}
+
+.dashboardPullRequestLink {
+    color: var(--dashboard-accent);
+    font-weight: 600;
+}
+
+.dashboardPullRequestLink:hover {
+    text-decoration: underline;
+}
+
+.dashboardConfirmForm {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    margin: 0.25rem 0 0.8rem 0;
+}
+
+.dashboardConfirmLabel {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    color: var(--dashboard-muted);
+    font-size: 0.85rem;
+    cursor: pointer;
+}
+
+.dashboardConfirmButton {
+    padding: 0.5rem 1rem;
+    border: 1px solid var(--dashboard-danger);
+    border-radius: 6px;
+    background: var(--dashboard-danger-soft);
+    color: var(--dashboard-danger);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.dashboardConfirmButton:hover:not(:disabled) {
+    background: var(--dashboard-danger);
+    color: #ffffff;
+}
+
+.dashboardConfirmButton:disabled {
+    border-color: var(--dashboard-border);
+    background: var(--dashboard-nav);
+    color: var(--dashboard-muted);
+    cursor: not-allowed;
+}
+
+.dashboardSteeringForm {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.dashboardPromptForm {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.dashboardIdeaForm {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    max-width: 40rem;
+    margin-bottom: 0.6rem;
+}
+
+.dashboardIdeaEditForm {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+    margin-top: 0.4rem;
+}
+
+.dashboardIdeaEditForm input[type="text"] {
+    padding: 0.35rem 0.5rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    font: inherit;
+    font-size: 0.85rem;
+}
+
+.dashboardIdeaEditForm textarea {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    field-sizing: content;
+    min-height: 5rem;
+    max-height: 20rem;
+    margin: 0;
+    padding: 0.5rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    font-size: 0.85rem;
+    font-family: ui-monospace, monospace;
+}
+
+.dashboardPromptSend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+
+.dashboardPromptSend label {
+    color: var(--dashboard-muted);
+    font-size: 0.85rem;
+}
+
+.dashboardPromptSend select,
+.dashboardPromptSend input[type="text"] {
+    padding: 0.35rem 0.5rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    background: var(--dashboard-panel);
+    font: inherit;
+    font-size: 0.85rem;
+    cursor: pointer;
+}
+
+.dashboardPromptSend input[type="text"] {
+    cursor: text;
+    min-width: 12rem;
+}
+
+.dashboardSteeringForm textarea,
+.dashboardIdeaForm textarea,
+.dashboardPromptForm textarea {
+    font: inherit;
+    padding: 0.5rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+}
+
+.dashboardSteeringForm textarea,
+.dashboardPromptForm textarea {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.dashboardSteeringForm button,
+.dashboardIdeaForm button,
+.dashboardIdeaEditForm button,
+.dashboardIdeaConvertForm button,
+.dashboardMemoryCriticBar button,
+.dashboardCandidateEditForm button,
+.dashboardCandidateActions button,
+.dashboardFileForm button,
+.dashboardMindmapNewGoalForm button,
+.dashboardPromptSend button {
+    align-self: flex-start;
+    padding: 0.5rem 1rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    background: var(--dashboard-accent-soft);
+    font: inherit;
+    cursor: pointer;
+}
+
+.dashboardSteeringForm button:hover,
+.dashboardIdeaForm button:hover,
+.dashboardIdeaEditForm button:hover,
+.dashboardIdeaConvertForm button:hover,
+.dashboardMemoryCriticBar button:hover:not(:disabled),
+.dashboardCandidateEditForm button:hover,
+.dashboardCandidateActions button:hover,
+.dashboardFileForm button:hover,
+.dashboardMindmapNewGoalForm button:hover:not(:disabled),
+.dashboardPromptSend button:hover {
+    background: var(--dashboard-accent);
+    color: #ffffff;
+}
+
+.dashboardMindmapNewGoalForm button:disabled,
+.dashboardMemoryCriticAsk:disabled {
+    background: var(--dashboard-nav);
+    color: var(--dashboard-muted);
+    cursor: not-allowed;
+}
+
+.dashboardFileForm {
+    border-top: 1px solid var(--dashboard-border);
+    padding: 0.4rem 0.75rem 0.75rem;
+}
+
+.dashboardFileForm textarea {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    field-sizing: content;
+    min-height: 8rem;
+    max-height: 28rem;
+    margin: 0;
+    padding: 0.5rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    font-size: 0.85rem;
+    font-family: ui-monospace, monospace;
+}
+
+.dashboardCandidateFile {
+    background: var(--dashboard-panel);
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    margin-bottom: 0.75rem;
+    padding: 0.75rem;
+}
+
+.dashboardCandidateFile .dashboardTreePath {
+    margin: 0 0 0.5rem 0;
+    padding: 0;
+}
+
+.dashboardCandidateActions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+
+.dashboardCandidateActions form {
+    margin: 0;
+}
+
+.dashboardCandidateEditForm {
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+}
+
+.dashboardCandidateEditForm textarea {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    field-sizing: content;
+    min-height: 5rem;
+    max-height: 20rem;
+    margin: 0;
+    padding: 0.5rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    font-size: 0.85rem;
+    font-family: ui-monospace, monospace;
+}
+
+.dashboardCandidateList {
+    margin: 0 0 0.5rem 0;
+    padding-left: 1.75rem;
+}
+
+.dashboardCandidate {
+    display: flex;
+    flex-direction: column;
+    gap: 0.3rem;
+    padding: 0.5rem 0.75rem;
+    margin-bottom: 0.5rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    background: var(--dashboard-accent-soft);
+}
+
+.dashboardCandidateTitle {
+    font-weight: 600;
+}
+
+.dashboardCandidateBody {
+    margin: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    max-height: 10rem;
+    overflow-y: auto;
+    font-size: 0.85rem;
+    font-family: ui-monospace, monospace;
+}
+
+.dashboardIdeaList {
+    margin: 0 0 1rem 0;
+    padding-left: 1.4rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+}
+
+.dashboardIdeaConvertForm {
+    margin: 0.4rem 0 0 0;
+}
+
+.dashboardMemoryCriticBar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0.6rem 0 1rem 0;
+}
+
+.dashboardMemoryCriticBar form {
+    margin: 0;
+}
+
+.dashboardMemoryCriticLabel {
+    color: var(--dashboard-muted);
+    font-weight: 600;
+}
+
+.dashboardIdea {
+    overflow-wrap: anywhere;
+}
+
+.dashboardIdeaTitle {
+    font-weight: 600;
+}
+
+.dashboardHistory {
+    max-width: 60rem;
+    margin: 0 auto;
+    padding: 1.25rem 1.5rem;
+}
+
+.dashboardHistory h1 {
+    margin: 0 0 0.5rem 0;
+    color: var(--dashboard-accent);
+}
+
+.dashboardHistoryBack {
+    margin: 0 0 1rem 0;
+}
+
+.dashboardHistoryBack a {
+    color: var(--dashboard-accent);
+}
+
+.dashboardHistorySession {
+    background: var(--dashboard-panel);
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    padding: 0.75rem 1rem;
+    margin-bottom: 1rem;
+}
+
+.dashboardHistorySession h2 {
+    margin: 0 0 0.25rem 0;
+}
+
+.dashboardHistorySession .dashboardTreePath {
+    padding: 0;
+}
+
+.dashboardHistoryMeta {
+    margin: 0.25rem 0 0 0;
+    color: var(--dashboard-muted);
+    font-size: 0.85rem;
+}
+
+.dashboardMessage {
+    background: var(--dashboard-panel);
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    margin-bottom: 0.5rem;
+}
+
+.dashboardMessageHead {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+    align-items: baseline;
+    margin: 0;
+    padding: 0.4rem 0.75rem;
+    border-bottom: 1px solid var(--dashboard-border);
+    background: var(--dashboard-accent-soft);
+    font-size: 0.8rem;
+}
+
+.dashboardMessageType {
+    font-weight: 700;
+    color: var(--dashboard-accent);
+}
+
+.dashboardMessage.assistant .dashboardMessageHead {
+    background: var(--dashboard-nav);
+}
+
+.dashboardMessageAgent {
+    font-weight: 600;
+}
+
+.dashboardMessageTime,
+.dashboardMessageAgent,
+.dashboardMessageDescription {
+    color: var(--dashboard-muted);
+}
+
+.dashboardMessageText,
+.dashboardPartText {
+    margin: 0;
+    padding: 0.6rem 0.75rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font-size: 0.85rem;
+    font-family: ui-monospace, monospace;
+}
+
+.dashboardMessagePart {
+    border-top: 1px dashed var(--dashboard-border);
+}
+
+.dashboardPartLabel {
+    margin: 0;
+    padding: 0.4rem 0.75rem 0 0.75rem;
+    color: var(--dashboard-muted);
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+}
+
+.dashboardMessagePart.reasoning .dashboardPartText {
+    color: var(--dashboard-muted);
+    font-style: italic;
+}
+
+.dashboardMessagePart.tool .dashboardPartText {
+    background: var(--dashboard-nav);
+}
+
+/* touch planning fit: while the mindmap is the shown mode the page stays
+   pinned so a finger's drag is never given to page scrolling — the board
+   area and the description sidebar scroll inside the pinned page instead */
+@media (pointer: coarse) {
+    body.dashboardPlanningBoard {
+        overflow: hidden;
+    }
+
+    #mindmap {
+        max-height: calc(100dvh - 2.5rem);
+        overflow-y: auto;
+        overscroll-behavior: contain;
+    }
+
+    #mindmap .dashboardGoalDetail {
+        max-height: calc(100dvh - 3.5rem);
+    }
+}
+
+/* a touch that starts on an orderable node belongs to its drag: the
+   browser may never take it over for scrolling or zooming */
+.dashboardMindmapNode[draggable="true"] {
+    touch-action: none;
+    -webkit-touch-callout: none;
+}

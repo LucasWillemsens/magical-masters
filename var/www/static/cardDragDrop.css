@@ -1,0 +1,247 @@
+
+@keyframes morphCard {
+  from {
+    clip-path: polygon(
+        150% 150%, 
+        84% 185%,
+        0% 180%,
+        -20% -20%, 
+        150% -20%
+    );
+  }
+  to {
+    clip-path: polygon(
+        150% 150%, 
+        84% 160%, 
+        -1% 79%, 
+        -20% -20%, 
+        150% -20%
+    );
+  }
+}
+
+.drop-zone {
+    position: absolute;
+    height: 100%;
+    width: 100%;
+    top:0;
+    left: 0;
+    opacity: 0.2;
+    display: flex;
+    justify-content: flex-start;
+    align-items: flex-start;
+    flex-wrap: nowrap;
+    flex-direction: row;
+}
+.drop-zone .hologram {
+    position: absolute;
+}
+
+li.cardContainer.ghost {
+    opacity: 0.4;
+    filter: grayscale(0.3);
+}
+
+/* Staged hand ghosts stay dimmed and below every unplayed hand card,
+   beating the hand hover/focus/arrow rules that raise live cards. */
+.playerScreen .deckHand ul.hand li.cardContainer.ghost,
+.playerScreen .deckHand ul.hand li.cardContainer.ghost.card-hover,
+.playerScreen .deckHand ul.hand li.cardContainer.ghost.hover,
+.playerScreen .deckHand ul.hand li.cardContainer.ghost:focus-within {
+    opacity: 0.4 !important;
+    filter: grayscale(0.3) !important;
+    z-index: 0;
+}
+
+li.cardContainer.keyboard-selected {
+    outline: 3px solid;
+    outline-offset: 4px;
+}
+
+.shortcut-hold-loading {
+    --shortcut-hold-duration: 1s;
+    position: relative;
+    isolation: isolate;
+}
+
+.shortcut-hold-loading::before {
+    position: absolute;
+    z-index: 0;
+    inset: 0;
+    width: 100%;
+    content: "";
+    pointer-events: none;
+    transform: scaleX(0.01);
+    transform-origin: left center;
+    background: linear-gradient(90deg, rgba(255, 204, 0, 0.25), rgba(255, 204, 0, 0.85));
+    animation-name: shortcutHoldProgress;
+    animation-duration: var(--shortcut-hold-duration);
+}
+
+.shortcut-hold-loading > * {
+    position: relative;
+    z-index: 1;
+}
+
+@keyframes shortcutHoldProgress {
+    from { transform: scaleX(0.01); }
+    to { transform: scaleX(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .shortcut-hold-loading::before {
+        transform: scaleX(1);
+        animation: none;
+    }
+}
+
+ul.hologramRow {
+    position: relative;
+    padding: 0;
+    margin: 0;
+    min-height: calc(7.5rem * var(--board-scale, 1));
+    overflow: visible;
+}
+ul.hologramRow .hologram {
+    position: absolute;
+    bottom: 0;
+}
+ul.hologramRow .hologram .card {
+    opacity: 0.7;
+    filter: grayscale(0.2);
+}
+
+ul.hologramRow .hologram.keyboard-preview {
+    pointer-events: none;
+    opacity: 1;
+    outline: 3px solid;
+    outline-offset: 4px;
+}
+
+ul.hologramRow .hologram.keyboard-preview .cardContainer {
+    pointer-events: none;
+    cursor: default;
+}
+
+ul.hologramRow .hologram.keyboard-preview .card {
+    opacity: 1;
+    filter: none;
+}
+
+.playerScreen .playerBoard ul.cardRow > li.cardContainer.faceDown:not(.blocked),
+.playerScreen .playerBoard ul.hologramRow .hologram li.cardContainer.faceDown:not(.blocked) {
+    cursor: pointer;
+}
+
+ul.hologramRow .hologram:nth-child(1) { left: 0; z-index: 1; }
+ul.hologramRow .hologram:nth-child(2) { left: 3.2em; z-index: 2; }
+ul.hologramRow .hologram:nth-child(3) { left: 4.6em; z-index: 3; }
+ul.hologramRow .hologram:nth-child(4) { left: 6.0em; z-index: 4; }
+ul.hologramRow .hologram:nth-child(5) { left: 7.4em; z-index: 5; }
+ul.hologramRow .hologram:nth-child(6) { left: 8.8em; z-index: 6; }
+ul.hologramRow .hologram:nth-child(7) { left: 10.2em; z-index: 7; }
+ul.hologramRow .hologram:nth-child(8) { left: 11.6em; z-index: 8; }
+ul.hologramRow .hologram:nth-child(9) { left: 13.0em; z-index: 9; }
+ul.hologramRow .hologram:nth-child(10) { left: 14.4em; z-index: 10; }
+ul.hologramRow .hologram:nth-child(11) { left: 15.8em; z-index: 11; }
+ul.hologramRow .hologram:nth-child(12) { left: 17.2em; z-index: 12; }
+ul.hologramRow .hologram:nth-child(13) { left: 18.6em; z-index: 13; }
+ul.hologramRow .hologram:nth-child(14) { left: 20.0em; z-index: 14; }
+ul.hologramRow .hologram:nth-child(15) { left: 21.4em; z-index: 15; }
+ul.hologramRow .hologram:nth-child(16) { left: 22.8em; z-index: 16; }
+ul.hologramRow .hologram:nth-child(17) { left: 24.2em; z-index: 17; }
+ul.hologramRow .hologram:nth-child(18) { left: 25.6em; z-index: 18; }
+ul.hologramRow .hologram:nth-child(19) { left: 27.0em; z-index: 19; }
+ul.hologramRow .hologram:nth-child(20) { left: 28.4em; z-index: 20; }
+ul.hologramRow .hologram:nth-child(21) { left: 29.8em; z-index: 21; }
+ul.hologramRow .hologram:nth-child(22) { left: 31.2em; z-index: 22; }
+ul.hologramRow .hologram:nth-child(23) { left: 32.6em; z-index: 23; }
+ul.hologramRow .hologram:nth-child(24) { left: 34.0em; z-index: 24; }
+ul.hologramRow .hologram:nth-child(25) { left: 35.4em; z-index: 25; }
+
+ul.hologramRow .hologram {
+    transform: rotate(var(--card-rotation, 0deg));
+    /* Lets the .card-hover lift animate off as well as on. */
+    transition: transform var(--card-hover-lift-timing), opacity var(--card-hover-lift-timing);
+}
+/* Class-driven hover state applied by hoverCooldown.js. */
+ul.hologramRow .hologram.card-hover {
+    z-index: 100;
+    transform: translateY(-1.5em) rotate(var(--card-rotation, 0deg));
+    opacity: 1;
+    transition: transform var(--card-hover-lift-timing), opacity var(--card-hover-lift-timing);
+}
+.playerScreen.zoomCards ul.hologramRow .hologram.card-hover {
+    transform: rotate(var(--card-rotation, 0deg));
+}
+ul.hologramRow .hologram:focus-within {
+    z-index: var(--card-focus-z-index);
+    transform: translateY(-1.5em) rotate(var(--card-rotation, 0deg));
+}
+.playerScreen.zoomCards ul.hologramRow .hologram:focus-within {
+    transform: rotate(var(--card-rotation, 0deg));
+}
+
+li.cardContainer.ghost.hover {
+    z-index: 10;
+    opacity: 1;
+}
+
+svg.hologram-arrow {
+    pointer-events: none;
+    position: fixed;
+    z-index: 11;
+    overflow: visible;
+}
+
+li.cardContainer.ghost > .card.smallCard {
+    border-color: #999;
+}
+
+.drop-zone::before{
+    position: absolute;
+    border: none;
+    content:"";
+    transition: var(--animate-highlight);
+}
+
+.drop-zone-highlight::before{    
+    content:"";
+    margin:auto;
+    display: block;
+    border: dashed 0.5rem;
+    border-color: black;
+    width: calc(100% - 1rem);
+    height:calc(100% - 1rem);
+}
+.drop-zone-highlight.drop-zone-active::before {
+    border: none;
+}
+
+.dragging{
+    opacity: 0.15;
+}
+
+ul.hand li.cardContainer:not(.blocked).card-hover > .card.smallCard{
+    animation: morphCard forwards 0.27s cubic-bezier(0, 0.9999, 0.95, 1.0);
+}
+
+.playerScreen .deckHand .hand-scroll ul.hand li.cardContainer {
+    touch-action: pan-x;
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+}
+
+.touch-drag-clone {
+    position: fixed;
+    z-index: 1000;
+    pointer-events: none;
+    touch-action: none;
+    font-size: calc(1rem * var(--board-scale, 1));
+}
+
+.touch-drag-clone > li.cardContainer {
+    display: block;
+    list-style: none;
+}
