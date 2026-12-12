@@ -213,6 +213,7 @@ def deployment_environment(env_config):
         "MMM_WORKING_REPO": str(working_repository()),
         "MMM_PRODUCTION_MANAGER": str(MANAGER_PATH),
         "MMM_PRODUCTION_DEPLOYMENTS_DIR": str(DEPLOYMENTS_DIR),
+        "MMM_PRODUCTION_EXTRA_STATIC": str(EXTRA_STATIC_DIR),
     }
     for config_name, env_name in STORED_SETTING_ENV_NAMES.items():
         value = env_config.get(config_name)

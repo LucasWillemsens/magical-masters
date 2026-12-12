@@ -15,8 +15,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-CANONICAL_REPO = os.environ.get("MMM_PR_CANONICAL_REPO", "LucasWillemsens/Megans-Magische-Meesters")
+CANONICAL_REPO = os.environ.get("MMM_PR_CANONICAL_REPO", "LucasWillemsens/magical-masters")
 BASE_DOMAIN = os.environ.get("MMM_PR_BASE_DOMAIN", "paintedpillars.com")
+HOST_PREFIX = os.environ.get("MMM_PR_HOST_PREFIX", "pr")
 PORT_START = int(os.environ.get("MMM_PR_PORT_START", "8100"))
 MAX_RUNNING_ENVIRONMENTS = int(os.environ.get("MMM_PR_MAX_RUNNING", "3"))
 DEPLOYMENTS_DIR = Path(os.environ.get("MMM_PR_DEPLOYMENTS_DIR", REPO_ROOT / "var" / "deployments"))
@@ -37,7 +38,7 @@ class BuildFailure(Exception):
 
 
 def pr_hostname(number):
-    return f"pr-{number}.{BASE_DOMAIN}"
+    return f"{HOST_PREFIX}-{number}.{BASE_DOMAIN}"
 
 
 def pr_directory(number):

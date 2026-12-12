@@ -15,7 +15,7 @@ production; the bare host root redirects there until the band site exists.
 
 - A PR is eligible only when its head repository identity equals the canonical
   repository (`MMM_PR_CANONICAL_REPO`, default
-  `LucasWillemsens/Megans-Magische-Meesters`). The identity is read from
+  `LucasWillemsens/magical-masters`). The identity is read from
   `gh pr list` output and compared case-insensitively; a PR with missing or
   unknown head-repository fields is rejected as well (fail closed).
 - Fork PRs are recorded as `rejected` in the deployment state before any
@@ -100,8 +100,9 @@ The manager itself reads:
 
 | Variable | Default |
 | --- | --- |
-| `MMM_PR_CANONICAL_REPO` | `LucasWillemsens/Megans-Magische-Meesters` |
+| `MMM_PR_CANONICAL_REPO` | `LucasWillemsens/magical-masters` |
 | `MMM_PR_BASE_DOMAIN` | `paintedpillars.com` |
+| `MMM_PR_HOST_PREFIX` | `pr` (environments are served at `<prefix>-<number>.<base domain>`) |
 | `MMM_PR_PORT_START` | `8100` |
 | `MMM_PR_MAX_RUNNING` | `3` |
 | `MMM_PR_DEPLOYMENTS_DIR` | `<repo>/var/deployments` |

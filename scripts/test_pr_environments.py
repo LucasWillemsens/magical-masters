@@ -20,11 +20,11 @@ def load_manager():
     return module
 
 
-def pull(number=9, owner="LucasWillemsens", repository="Megans-Magische-Meesters", sha="abcdef1234567890"):
+def pull(number=9, owner="LucasWillemsens", repository="magical-masters", sha="abcdef1234567890"):
     return {
         "number": number,
         "title": f"PR {number}",
-        "url": f"https://github.com/LucasWillemsens/Megans-Magische-Meesters/pull/{number}",
+        "url": f"https://github.com/LucasWillemsens/magical-masters/pull/{number}",
         "headRefName": f"branch-{number}",
         "head_sha": sha,
         "headRepositoryOwner": {"login": owner},
@@ -53,7 +53,7 @@ class ForkIdentityTests(unittest.TestCase):
         self.assertIsNone(self.manager.same_repository_identity(without_owner))
 
     def test_identity_match_ignores_case(self):
-        mixed_case_pull = pull(owner="lucaswillemsens", repository="megans-magische-meesters")
+        mixed_case_pull = pull(owner="lucaswillemsens", repository="MAGICAL-Masters")
         self.assertTrue(self.manager.is_same_repository_pull(mixed_case_pull, self.manager.CANONICAL_REPO))
 
 
@@ -245,7 +245,7 @@ class ManagerHarness(unittest.TestCase):
         self.manager.stop_server = self.record_stop
         self.manager.start_server = self.record_start
         self.manager.environment_server_running = lambda entry: True
-        self.manager.origin_url = lambda: "git@github.com:LucasWillemsens/Megans-Magische-Meesters.git"
+        self.manager.origin_url = lambda: "git@github.com:LucasWillemsens/magical-masters.git"
 
     def run_command(self, command, cwd, env=None):
         self.gate_calls.append((command, env))
@@ -323,7 +323,7 @@ class SyncFlowTests(ManagerHarness):
         entry = state["environments"]["77"]
         self.assertEqual(entry["status"], "rejected")
         self.assertIsNone(entry["port"])
-        self.assertIn("someone-else/Megans-Magische-Meesters", entry["reject_reason"])
+        self.assertIn("someone-else/magical-masters", entry["reject_reason"])
         self.assertFalse((self.deployment_root / "pr-77" / "repo").exists())
         self.assertEqual(self.gate_calls, [])
         self.assertEqual(self.published, [])
