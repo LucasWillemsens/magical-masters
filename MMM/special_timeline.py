@@ -130,7 +130,7 @@ def build_vis_timeline(participant, viciousness, opponent, timeline, outcome=Non
     opponentInt, opponentSpd, opponentVis, opponentRes, opponentTactics, opponentPower, opponentInfluence = opponent.getStats()
 
     if outcome is None:
-        from MMM.battle_services import get_trustable_cards
+        from MMM.battle_rules import get_trustable_cards
         newTrustedResCards = get_trustable_cards(participant, [4])
         trusted_res_card = newTrustedResCards[0] if newTrustedResCards else None
         if trusted_res_card is None:
@@ -184,7 +184,7 @@ def build_res_timeline(participant, count, timeline, card_ids=None):
     if card_ids:
         newCards = list(GameCard.objects.filter(pk__in=card_ids).select_related("state"))
     else:
-        from MMM.battle_services import get_trustable_cards
+        from MMM.battle_rules import get_trustable_cards
         newCards = get_trustable_cards(participant)
     import random
     random.shuffle(newCards)

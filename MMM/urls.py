@@ -1,22 +1,7 @@
-"""
-URL configuration for mysite project.
-
-The `urlpatterns` list routes URLs to views. For more information please see:
-    https://docs.djangoproject.com/en/5.2/topics/http/urls/
-Examples:
-Function views
-    1. Add an import:  from my_app import views
-    2. Add a URL to urlpatterns:  path('', views.home, name='home')
-Class-based views
-    1. Add an import:  from other_app.views import Home
-    2. Add a URL to urlpatterns:  path('', Home.as_view(), name='home')
-Including another URLconf
-    1. Import the include() function: from django.urls import include, path
-    2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
-"""
 from django.urls import path
 
 from . import api_views
+from . import board_views
 from . import dashboard_views
 from . import idea_views
 from . import report_views
@@ -92,13 +77,13 @@ urlpatterns = [
     path("game/reset/", views.resetGames, name="resetGames"),
 
     path("game/<int:game_id>/", views.viewGame, name="viewGame"),
-    path("game/initialize/", views.initializeGame, name="initializeGame"), #endpoint for submit button
+    path("game/initialize/", views.initializeGame, name="initializeGame"),
     path("game/create/<int:player_id>/", views.createGame, name="createGame"),
     path("game/<int:game_id>/<int:player_id>/", views.viewGameAsPlayer, name="viewGameAsPlayer"),
     path("game/<int:game_id>/<int:player_id>/confirm", views.confirmChallenge, name="confirmChallenge"),
-    path("game/<int:game_id>/board/<int:player_id>/", views.viewBoard, name="viewBoard"),
-    path("game/<int:game_id>/board/<int:player_id>/action/", views.boardAction, name="boardAction"),
-    path("game/<int:game_id>/result/<int:player_id>/", views.viewResult, name="viewResult"),
+    path("game/<int:game_id>/board/<int:player_id>/", board_views.viewBoard, name="viewBoard"),
+    path("game/<int:game_id>/board/<int:player_id>/action/", board_views.boardAction, name="boardAction"),
+    path("game/<int:game_id>/result/<int:player_id>/", board_views.viewResult, name="viewResult"),
 
     path("api/schema/", api_views.openapi_schema, name="apiSchema"),
     path("api/docs/", api_views.swagger_ui, name="apiSwaggerUI"),

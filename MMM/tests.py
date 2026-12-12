@@ -33,8 +33,9 @@ from django.utils import timezone
 from django.urls import reverse
 from django.contrib.staticfiles import finders
 
-from . import views
-from . import battle_services
+from . import battle_rules
+from . import board_presentation
+from . import play_cookies
 from . import dashboard_data
 from . import opencode_server
 from . import api_docs
@@ -1124,7 +1125,7 @@ class BattleFlowTests(BattleBoardFixture):
         self.assertEqual(len(hand_cards), len(set(hand_cards)))
 
     def test_play_cookie_payload_contains_source_state(self):
-        payload = battle_services.parse_play_cookie_payload(
+        payload = play_cookies.parse_play_cookie_payload(
             '{"laneValue": 2, "sourceLane": 0, "sourceOrdinal": 3, "flipFaceUp": true}'
         )
 
@@ -1166,7 +1167,7 @@ class BattleFlowTests(BattleBoardFixture):
         )
         intelligence_lane = next(
             lane
-            for lane in battle_services.context_board(
+            for lane in board_presentation.context_board(
                 GameCard.objects.filter(game_id=self.game.id),
                 self.human_participant.id,
             )["laneRows"]
@@ -1210,7 +1211,7 @@ class BattleFlowTests(BattleBoardFixture):
         second_card.state.save()
         self.human_participant.playCard(second_card.id, lane=1)
 
-        board = battle_services.context_board(
+        board = board_presentation.context_board(
             GameCard.objects.filter(game_id=self.game.id).order_by("-state__laneOrdinal"),
             self.human_participant.id,
         )
@@ -1231,7 +1232,7 @@ class BattleFlowTests(BattleBoardFixture):
             self.human_cards[1],
         )
 
-        battle_services.consume_staged_plays(
+        battle_rules.consume_staged_plays(
             self.game,
             {
                 str(hand_card.id): {
@@ -1264,7 +1265,7 @@ class BattleFlowTests(BattleBoardFixture):
         existing_card.state.updateOrdinal(3)
         existing_card.state.save()
 
-        bot_actions, _ = battle_services.run_bot_turn(self.game, self.human.id)
+        bot_actions, _ = battle_rules.run_bot_turn(self.game, self.human.id)
 
         self.assertEqual(len(bot_actions), 1)
         self.assertEqual(bot_actions[0]["sourceOrdinal"], 99)
@@ -1279,7 +1280,7 @@ class BattleFlowTests(BattleBoardFixture):
         )
 
         timeline = []
-        battle_services.run_int_special(self.human_participant, 1, timeline)
+        battle_rules.run_int_special(self.human_participant, 1, timeline)
 
         hand_card.refresh_from_db()
         self.assertEqual(hand_card.state.lane, 2)
@@ -2302,7 +2303,7 @@ console.log('board action sounds ok');
         def drawn_card_last(cards):
             cards.sort(key=lambda card: card.id == deck_game_card.id)
 
-        with mock.patch("MMM.battle_services.random.shuffle", side_effect=drawn_card_last):
+        with mock.patch("MMM.battle_rules.random.shuffle", side_effect=drawn_card_last):
             response = self.client.post(draw_url, {"action": "draw"})
         content = response.content.decode()
 
@@ -2573,7 +2574,7 @@ console.log('board action sounds ok');
             re.DOTALL,
         )
         self.assertIsNotNone(enemy_deck_hand)
-        enemy_board = battle_services.context_board(
+        enemy_board = board_presentation.context_board(
             GameCard.objects.filter(game_id=self.game.id),
             self.bot_participant.id,
         )
@@ -2596,11 +2597,11 @@ console.log('board action sounds ok');
             self._replace_deck_with_count(self.human_participant, deck_count)
             self._replace_deck_with_count(self.bot_participant, deck_count)
 
-            own_board = battle_services.context_board(
+            own_board = board_presentation.context_board(
                 GameCard.objects.filter(game_id=self.game.id),
                 self.human_participant.id,
             )
-            enemy_board = battle_services.context_board(
+            enemy_board = board_presentation.context_board(
                 GameCard.objects.filter(game_id=self.game.id),
                 self.bot_participant.id,
             )
@@ -3128,7 +3129,7 @@ console.log('board action sounds ok');
             cards.sort(key=lambda card: card.id == kept_game_card.id)
 
         with mock.patch(
-            "MMM.battle_services.random.shuffle", side_effect=played_card_first
+            "MMM.battle_rules.random.shuffle", side_effect=played_card_first
         ):
             response, timeline = self._enemy_phase_timeline()
         content = response.content.decode()
@@ -3538,7 +3539,7 @@ console.log('board action sounds ok');
                 "flipFaceUp": False,
             }
         ]
-        updated = views._update_moved_hand_cards(hand_cards, plays)
+        updated = board_presentation.update_moved_hand_cards(hand_cards, plays)
 
         self.assertEqual(updated[0].cssClass, "loading")
         self.assertEqual(updated[0].state.lane, -2)
@@ -3562,7 +3563,7 @@ console.log('board action sounds ok');
         self.assertIsNotNone(bot_lane_card)
         final_ordinal = bot_lane_card.state.laneOrdinal
 
-        lane_rows = battle_services.context_board(
+        lane_rows = board_presentation.context_board(
             GameCard.objects.filter(game_id=self.game.id), self.bot_participant.id
         )["laneRows"]
         plays = [
@@ -3575,7 +3576,7 @@ console.log('board action sounds ok');
                 "flipFaceUp": True,
             }
         ]
-        updated = views._update_played_cards(lane_rows, plays)
+        updated = board_presentation.update_played_cards(lane_rows, plays)
 
         marked = [
             card
@@ -11052,7 +11053,7 @@ class SpecialTimelineTests(TestCase):
 
     def test_vis_special_win_defeats_opponent_and_records_attack_timeline(self):
         """End-to-end: winning via viciousness must not read as a resolve drain."""
-        from MMM.battle_services import run_vis_special
+        from MMM.battle_rules import run_vis_special
 
         # Human: one face-up untrusted resolve card to spend.
         self._reset_all_cards_to_deck()
@@ -11118,13 +11119,13 @@ class SpecialTimelineTests(TestCase):
         self.assertIn("shuffle-back", json_str4)
 
     def test_int_special_via_views_produces_card_effects(self):
-        """Verify intSpecial (from views.py) produces card-effect steps after playCard.
+        """Verify intSpecial produces card-effect steps after playCard.
 
         This tests the real flow: draw last card -> specialActions -> intSpecial,
         which calls playCard BEFORE building the timeline. The timeline should
         still include card-effect steps for the played cards.
         """
-        from MMM.battle_services import run_int_special
+        from MMM.battle_rules import run_int_special
         from MMM.special_timeline import SPECIAL_TRIGGER, CARD_EFFECT
 
         self._reset_all_cards_to_deck()
@@ -13212,7 +13213,7 @@ class DemoNavigationTests(TestCase):
         second_game = create_demo_scenario(
             owlbears, demo_player("Lucasbot"), "Owlbears second begun game"
         )
-        battle_services.ensure_game_initialized(second_game)
+        battle_rules.ensure_game_initialized(second_game)
 
         response = self.client.post(reverse("MMM:play"))
 

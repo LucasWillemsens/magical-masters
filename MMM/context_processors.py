@@ -2,7 +2,7 @@ from django.urls import reverse
 
 from . import account_access, dashboard_data
 from .models import SiteSetting
-from .views import SOUNDS_ENABLED_SESSION_KEY
+from .session_preferences import sounds_enabled
 
 
 def band_navigation(request):
@@ -13,7 +13,7 @@ def band_navigation(request):
 
 def sound_controls(request):
     return {
-        "soundsEnabled": bool(request.session.get(SOUNDS_ENABLED_SESSION_KEY, True)),
+        "soundsEnabled": sounds_enabled(request.session),
     }
 
 

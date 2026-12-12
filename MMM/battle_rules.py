@@ -1,6 +1,4 @@
-import json
 import random
-from urllib.parse import unquote
 
 from .models import (
     BattleHistory,
@@ -11,8 +9,8 @@ from .models import (
     GameCard,
 )
 
-DECK_BLOCK_SIZE = 32
-HAND_FAN_SIZE = 9
+SPECIAL_WAITING_MESSAGE = "A special is waiting for input; continue it first."
+FOCUSED_HAND_CARD_RANGE = range(1, 6562)
 
 
 def reset_games():
@@ -49,41 +47,6 @@ def game_outcome(game, force_end=False):
         return True, True, None
 
 
-def parse_play_cookie_payload(cookie_value):
-    decoded_value = unquote(cookie_value or "")
-    if decoded_value.startswith("{"):
-        try:
-            payload = json.loads(decoded_value)
-        except json.JSONDecodeError:
-            payload = {}
-        return {
-            "laneValue": int(payload.get("laneValue", 0)),
-            "sourceLane": int(payload["sourceLane"]) if payload.get("sourceLane") is not None else None,
-            "sourceOrdinal": int(payload["sourceOrdinal"]) if payload.get("sourceOrdinal") is not None else None,
-            "flipFaceUp": bool(payload.get("flipFaceUp", False)),
-        }
-
-    flip_face_up = decoded_value.endswith("f")
-    lane_value = decoded_value[:-1] if flip_face_up else decoded_value
-    return {
-        "laneValue": int(lane_value or 0),
-        "sourceLane": None,
-        "sourceOrdinal": None,
-        "flipFaceUp": flip_face_up,
-    }
-
-
-def cookie_staged_plays(cookies, game):
-    """Resolve staged play cookies, keyed by game card id, into play payloads."""
-    game_card_ids = set(GameCard.objects.filter(game_id=game.id).values_list("id", flat=True))
-    staged_plays = {}
-    for cookie_name, cookie_value in cookies.items():
-        if not cookie_name.isdigit() or int(cookie_name) not in game_card_ids:
-            continue
-        staged_plays[cookie_name] = parse_play_cookie_payload(cookie_value)
-    return staged_plays
-
-
 def consume_staged_plays(game, staged_plays, participant):
     for card_key, payload in staged_plays.items():
         try:
@@ -101,7 +64,33 @@ def consume_staged_plays(game, staged_plays, participant):
         )
 
 
-SPECIAL_WAITING_MESSAGE = "A special is waiting for input; continue it first."
+def game_seat(game_id, player_id):
+    game = Game.objects.get(pk=game_id)
+    return game, game.history.participants.select_related("player").get(player_id=player_id)
+
+
+def game_started(game):
+    return GameCard.objects.filter(game_id=game.id).exists()
+
+
+def hand_game_cards(game_id, participant_id):
+    return GameCard.objects.filter(
+        game_id=game_id, user_id=participant_id, state__lane=0
+    ).select_related("state", "card")
+
+
+def take_board_action(game, participant, action_name, staged_plays, focused_hand_card=None, specials_autochoose=True):
+    ensure_game_initialized(game)
+    if focused_hand_card in FOCUSED_HAND_CARD_RANGE:
+        participant.focusedHandCard = focused_hand_card
+        participant.save(update_fields=["focusedHandCard"])
+    return perform_board_action(game, participant, action_name, staged_plays, specials_autochoose)
+
+
+def starts_enemy_phase(action_name, error_message, timeline_steps):
+    return (action_name == "end_turn" and not error_message) or (
+        action_name == "draw" and bool(timeline_steps)
+    )
 
 
 def perform_board_action(game, participant, action_name, staged_plays, specials_autochoose=True):
@@ -210,7 +199,7 @@ def run_specials(participant, timeline=None):
 
 def run_int_special(participant, count, timeline=None):
     from MMM.special_timeline import build_int_timeline
-    hand_cards = list(GameCard.objects.filter(game_id=participant.getGame().id, user_id=participant.id, state__lane=0).select_related("state"))
+    hand_cards = list(hand_game_cards(participant.getGame().id, participant.id))
     random.shuffle(hand_cards)
     chosen = hand_cards[:min(count, len(hand_cards))]
     played_cards = [{"cardId": card.id, "sourceOrdinal": card.state.laneOrdinal} for card in chosen]
@@ -299,11 +288,7 @@ def run_bot_turn(game, human_player_id, specials_autochoose=True):
     bot_actions = []
     bot_timelines = []
     for bot_participant in bot_participants:
-        hand_card = (
-            GameCard.objects.filter(game_id=game.id, user_id=bot_participant.id, state__lane=0)
-            .select_related("card")
-            .first()
-        )
+        hand_card = hand_game_cards(game.id, bot_participant.id).first()
         if hand_card is None:
             next_deck_card = bot_participant.getNextDeckCard()
             if bot_participant.drawCard() is not None:
@@ -324,11 +309,7 @@ def run_bot_turn(game, human_player_id, specials_autochoose=True):
                     else:
                         pause_special_sequence(bot_participant)
                         return bot_actions, bot_timelines
-                hand_card = (
-                    GameCard.objects.filter(game_id=game.id, user_id=bot_participant.id, state__lane=0)
-                    .select_related("card")
-                    .first()
-                )
+                hand_card = hand_game_cards(game.id, bot_participant.id).first()
         if hand_card is not None:
             source_lane = hand_card.state.lane
             source_ordinal = hand_card.state.laneOrdinal
@@ -348,90 +329,13 @@ def run_bot_turn(game, human_player_id, specials_autochoose=True):
     return bot_actions, bot_timelines
 
 
-def _ordered_lane_cards(cards):
-    return sorted(cards, key=lambda card: (card.state.laneOrdinal, card.id))
-
-
-def _deck_stack_key(card):
-    return card.state.lane, -card.id
-
-
-def _next_deck_card_from_cards(deck_cards):
-    return min(deck_cards, key=lambda card: (-card.state.lane, card.id), default=None)
-
-
-def _deck_presentation(deck_cards, next_deck_card=None):
-    ordered_deck_cards = sorted(deck_cards, key=_deck_stack_key)
-    active_card_count = (
-        ((len(ordered_deck_cards) - 1) % DECK_BLOCK_SIZE) + 1
-        if ordered_deck_cards
-        else 0
-    )
-    active_stack = ordered_deck_cards[-active_card_count:] if active_card_count else []
-    inert_block_count = (
-        len(ordered_deck_cards) - active_card_count
-    ) // DECK_BLOCK_SIZE
-
-    deck_card_ids = {card.id for card in ordered_deck_cards}
-    if next_deck_card is None or next_deck_card.id not in deck_card_ids:
-        next_deck_card = _next_deck_card_from_cards(ordered_deck_cards)
-    if next_deck_card is not None:
-        active_card_ids = {card.id for card in active_stack}
-        if next_deck_card.id not in active_card_ids:
-            active_stack = active_stack[1:] + [next_deck_card]
-        elif active_stack[-1].id != next_deck_card.id:
-            active_stack = [
-                card for card in active_stack if card.id != next_deck_card.id
-            ] + [next_deck_card]
-
-    deck_indicators = [
-        {"cardCount": DECK_BLOCK_SIZE} for _ in range(inert_block_count)
-    ]
-    return active_stack, deck_indicators
-
-
-def chunk_hand_cards(hand_cards):
-    ordered_cards = list(hand_cards)
-    return [
-        ordered_cards[index:index + HAND_FAN_SIZE]
-        for index in range(0, len(ordered_cards), HAND_FAN_SIZE)
-    ] or [[]]
-
-
-def context_board(game_cards, participant_id, pre_shuffle_cards=None):
-    user_cards = [gameCard for gameCard in game_cards if gameCard.user_id == participant_id]
-    pre_shuffle_entries = {card["cardId"]: card for card in pre_shuffle_cards or []}
-    for game_card in user_cards:
-        pre_shuffle_entry = pre_shuffle_entries.get(game_card.id)
-        if pre_shuffle_entry is not None:
-            game_card.state.lane = pre_shuffle_entry["sourceLane"]
-            game_card.state.laneOrdinal = pre_shuffle_entry["sourceOrdinal"]
-            if pre_shuffle_entry["sourceLane"] > 0:
-                game_card.state.faceDown = False
-    hand_cards = [gameCard for gameCard in user_cards if gameCard.state.lane == 0]
-    intelligence_cards = [gameCard for gameCard in user_cards if gameCard.state.lane == 1]
-    speed_cards = [gameCard for gameCard in user_cards if gameCard.state.lane == 2]
-    visciousness_cards = [gameCard for gameCard in user_cards if gameCard.state.lane == 3]
-    resolve_cards = [gameCard for gameCard in user_cards if gameCard.state.lane == 4]
-    deck_cards = [
-        gameCard
-        for gameCard in user_cards
-        if gameCard.state.inDeck == True and gameCard.id not in pre_shuffle_entries
-    ]
-    participant = BattleParticipant.objects.filter(pk=participant_id).first()
-    next_deck_card = participant.getNextDeckCard() if participant is not None else None
-    deck_stack, deck_indicators = _deck_presentation(deck_cards, next_deck_card)
-
-    board = {
-        "handCards": hand_cards,
-        "handFans": chunk_hand_cards(hand_cards),
-        "handCount": len(hand_cards),
-        "laneRows": [{"name": "Intelligence", "value": len([revealedCard for revealedCard in intelligence_cards if not revealedCard.state.faceDown]), "cards": _ordered_lane_cards([card for card in intelligence_cards if card.state.trusted == False]), "trustedCards": _ordered_lane_cards([card for card in intelligence_cards if card.state.trusted == True])},
-        {"name": "Speed", "value": len([revealedCard for revealedCard in speed_cards if not revealedCard.state.faceDown]), "cards": _ordered_lane_cards([card for card in speed_cards if card.state.trusted == False]), "trustedCards": _ordered_lane_cards([card for card in speed_cards if card.state.trusted == True])},
-        {"name": "Visciousness", "value": len([revealedCard for revealedCard in visciousness_cards if not revealedCard.state.faceDown]), "cards": _ordered_lane_cards([card for card in visciousness_cards if card.state.trusted == False]), "trustedCards": _ordered_lane_cards([card for card in visciousness_cards if card.state.trusted == True])},
-        {"name": "Resolve", "value": len([revealedCard for revealedCard in resolve_cards if not revealedCard.state.faceDown]), "cards": _ordered_lane_cards([card for card in resolve_cards if card.state.trusted == False]), "trustedCards": _ordered_lane_cards([card for card in resolve_cards if card.state.trusted == True])}],
-        "deckCount": len(deck_cards),
-        "deckStack": deck_stack,
-        "deckIndicators": deck_indicators,
-    }
-    return board
+def run_enemy_phase(game, human_player_id, specials_autochoose=True):
+    """None when the game is over or a special waits; the round advances even when the bot turn raises."""
+    if game_outcome(game)[0] or game.pendingSpecial is not None:
+        return None
+    try:
+        return run_bot_turn(game, human_player_id, specials_autochoose)
+    finally:
+        game.roundNumber = max(game.roundNumber, 1) + 1
+        game.save(update_fields=["roundNumber"])
+        game.refresh_from_db(fields=["pendingSpecial"])

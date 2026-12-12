@@ -8,14 +8,15 @@ from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_GET, require_POST
 
 from . import api_docs
-from .battle_services import (
-    context_board,
-    ensure_game_initialized,
+from .battle_rules import (
     game_outcome,
-    perform_board_action,
+    game_seat,
+    game_started,
     reset_games,
-    run_bot_turn,
+    run_enemy_phase,
+    take_board_action,
 )
+from .board_presentation import context_board, game_board_cards
 from .models import BattleParticipant, Game, GameCard
 
 BOARD_PHASES = ("", "player", "playerMoves", "enemy")
@@ -35,16 +36,8 @@ def _error_response(message, status=400):
 
 def _board_participants(request, game_id, player_id):
     try:
-        game = Game.objects.get(pk=game_id)
-    except Game.DoesNotExist:
-        return None, None, _error_response("no such game or participant", status=404)
-    try:
-        participant = (
-            BattleParticipant.objects
-            .select_related("player")
-            .get(player_id=player_id, battles=game.history)
-        )
-    except BattleParticipant.DoesNotExist:
+        game, participant = game_seat(game_id, player_id)
+    except (Game.DoesNotExist, BattleParticipant.DoesNotExist):
         return None, None, _error_response("no such game or participant", status=404)
     return game, participant, None
 
@@ -124,8 +117,7 @@ def _execute_board_action(request, game, participant, action_name):
             request, game, participant, action_name == "play"
         )
         with transaction.atomic():
-            ensure_game_initialized(game)
-            executed_plays, timeline_steps, failure_message = perform_board_action(
+            executed_plays, timeline_steps, failure_message = take_board_action(
                 game, participant, action_name, staged_payloads
             )
             if failure_message:
@@ -200,9 +192,7 @@ def _participant_state(game_cards, participant):
 
 
 def _board_state_payload(game, viewer_participant, finished, turn_phase, next_turn_phase, bot_turn_ran, bot_plays):
-    game_cards = GameCard.objects.filter(game_id=game.id).select_related(
-        "card", "state", "user__player"
-    )
+    game_cards = list(game_board_cards(game.id))
     participants = list(game.history.participants.all().select_related("player"))
     return {
         "gameId": game.id,
@@ -266,20 +256,14 @@ def api_board_state(request, game_id, player_id):
     turn_phase = request.GET.get("phase", "")
     if turn_phase not in BOARD_PHASES:
         return _error_response("unsupported phase; use player, playerMoves or enemy")
-    if not GameCard.objects.filter(game_id=game.id).exists():
+    if not game_started(game):
         return _error_response(
             "game not initialized yet; confirm the challenge before reading the board",
             status=409,
         )
-    bot_plays = []
-    bot_turn_ran = False
-    if turn_phase == "enemy":
-        finished, _, _ = game_outcome(game)
-        if not finished and game.pendingSpecial is None:
-            bot_plays, _ = run_bot_turn(game, viewer_participant.player_id)
-            game.roundNumber = max(game.roundNumber, 1) + 1
-            game.save(update_fields=["roundNumber"])
-            bot_turn_ran = True
+    enemy_phase = run_enemy_phase(game, viewer_participant.player_id) if turn_phase == "enemy" else None
+    bot_turn_ran = enemy_phase is not None
+    bot_plays = enemy_phase[0] if bot_turn_ran else []
     finished, _, _ = game_outcome(game)
     payload = _board_state_payload(
         game,

@@ -1,7 +1,7 @@
 import random
 
-from .battle_services import game_outcome
-from .models import BattleHistory, Deck, Game, GameCard, Player, possessive
+from .battle_rules import game_outcome, game_started
+from .models import Deck, Game, Player, possessive
 
 DEMO_DECK_CARD_COUNT = 10
 ANNABEL_NAME = "Annabel"
@@ -71,7 +71,7 @@ def resumable_begun_game(player):
         game
         for game in Game.objects.filter(history__participants__player=player).distinct()
         if not game_outcome(game)[0]
-        and GameCard.objects.filter(game_id=game.id).exists()
+        and game_started(game)
     ]
     return begun_games[0] if len(begun_games) == 1 else None
 
@@ -107,3 +107,27 @@ def anonymous_scenario():
 def team_scenario(team_player):
     bot_player = team_bot(team_player)
     return open_demo_scenario(team_player, bot_player, f"{team_player.name} vs {bot_player.name}")
+
+
+def play_destination(demo_identity):
+    """The player and game the Play button opens, and whether it opens straight on the board."""
+    if demo_identity is None:
+        annabel, game = anonymous_scenario()
+        return annabel, game, True
+    resumed_game = resumable_begun_game(demo_identity)
+    if resumed_game is not None:
+        return demo_identity, resumed_game, True
+    return demo_identity, team_scenario(demo_identity), False
+
+
+def pick_team(team_name):
+    demo_identity = team_player(team_name)
+    fresh_demo_deck(demo_identity)
+    return demo_identity, team_scenario(demo_identity)
+
+
+def rename_player(player, new_name):
+    new_name = new_name.strip()
+    if player is not None and new_name:
+        player.name = new_name
+        player.save(update_fields=["name"])
