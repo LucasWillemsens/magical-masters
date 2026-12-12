@@ -4,6 +4,7 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 import shutil
 import signal
 import sys
@@ -11,6 +12,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 SCRIPT = Path(__file__).with_name("production.py")
 
@@ -538,6 +540,27 @@ class DeployFlowTests(ManagerHarness):
         self.manager.main(["deploy"])
         self.assertIn("-m pip install django-allauth", self.command_names())
         self.assertEqual(self.manager.load_state()["deployment"]["status"], "ready")
+
+    def test_a_checkout_with_requirements_installs_them_and_chromium_before_the_gates(self):
+        checkout = self.manager.production_checkout()
+        checkout.mkdir(parents=True, exist_ok=True)
+        (checkout / "requirements.txt").write_text("playwright==1.65.2\n")
+        install = f"-m pip install -r {checkout / 'requirements.txt'}"
+        with mock.patch.dict(os.environ, {"MMM_SKIP_BROWSER_TESTS": "1"}):
+            self.manager.main(["deploy"])
+        names = self.command_names()
+        self.assertLess(names.index(install), names.index("-m playwright install chromium"))
+        self.assertLess(names.index("-m playwright install chromium"), names.index("manage.py test"))
+        self.assertNotIn("-c import allauth", names)
+        test_gate_env = next(env for command, _, env in self.gate_calls() if command[1:] == ("manage.py", "test"))
+        self.assertNotIn("MMM_SKIP_BROWSER_TESTS", test_gate_env)
+        self.assertEqual(self.manager.load_state()["deployment"]["status"], "ready")
+        self.exit_statuses["-m playwright install chromium"] = 1
+        self.head_sha = "0000000000abcdef"
+        self.manager.main(["deploy"])
+        entry = self.manager.load_state()["deployment"]
+        self.assertEqual(entry["status"], "failed")
+        self.assertIn("playwright install chromium failed", entry["failure"])
 
     def test_an_unresolvable_main_head_fails_the_command_without_touching_state(self):
         self.manager.main_head_sha = self.real_main_head_sha

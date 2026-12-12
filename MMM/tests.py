@@ -11640,10 +11640,13 @@ class FeatureParityEndToEndTests(StaticLiveServerTestCase):
         self._front_end_interactions()
 
     def _front_end_interactions(self):
+        browser_opt_out = os.environ.get("MMM_SKIP_BROWSER_TESTS") == "1"
         try:
             from playwright.sync_api import sync_playwright
         except ImportError:
-            self.skipTest("Playwright is not installed: drag/drop and click-to-flip not driven")
+            if browser_opt_out:
+                self.skipTest("Playwright is not installed and MMM_SKIP_BROWSER_TESTS=1")
+            self.fail("Playwright is not installed (pip install -r requirements.txt), or set MMM_SKIP_BROWSER_TESTS=1")
         lucas_owner = CardOwnerHistory.objects.create(cardOwner=Player.objects.create(name="Lucas"))
         for index in range(14):
             Card.objects.create(title=f"Collection-{index}", artSource="", cardType=index % 4).ownerHistory.add(lucas_owner)
@@ -11652,7 +11655,9 @@ class FeatureParityEndToEndTests(StaticLiveServerTestCase):
             try:
                 browser = playwright.chromium.launch()
             except Exception as launch_error:
-                self.skipTest(f"Chromium unavailable: {launch_error}")
+                if browser_opt_out:
+                    self.skipTest(f"Chromium unavailable and MMM_SKIP_BROWSER_TESTS=1: {launch_error}")
+                self.fail(f"Chromium unavailable (python -m playwright install chromium), or set MMM_SKIP_BROWSER_TESTS=1: {launch_error}")
             context = browser.new_context(viewport={"width": 1400, "height": 900})
             page = context.new_page()
             page.goto(self.live_server_url + reverse("MMM:titlePage"))

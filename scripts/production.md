@@ -83,8 +83,8 @@ Layout under `/home/lucas/MMM/`:
 - `authentic-software-engineering-platform/` — the scaffolding checkout,
   on `main`: the dashboard's working repository (`MMM_WORKING_REPO`), which
   its saves commit to and push from.
-- `venv/` — the Python environment (Django, django-allauth, gunicorn,
-  Jinja2) that runs both managers; it comes first on `lucas`'s `PATH`.
+- `venv/` — the Python environment (`requirements.txt`, Playwright
+  included; Chromium cached under `~/.cache/ms-playwright`) that runs both managers; it comes first on `lucas`'s `PATH`.
 - `production.env` — the three settings every production command needs:
   `MMM_PRODUCTION_DEPLOYMENTS_DIR=/home/lucas/MMM/repo/var/deployments`,
   `MMM_PRODUCTION_EXTRA_STATIC=/home/lucas/MMM/repo/assets/downloaded`,
@@ -183,15 +183,25 @@ the restore to keep it; the schemas are identical), then
    secret key, generated once when the file is missing, and the optional
    Google OAuth client credentials (see the Google sign-in section below).
    Neither is ever printed or committed.
-3. Ensure the host Python has `django-allauth` — installed on demand by pip
-   when the import fails, exactly like gunicorn. Note that
-   `django-allauth` requires a current Django, so the install may upgrade
-   a host Django older than 4.2.16.
+3. Install the checkout's `requirements.txt` into the host Python
+   (`pip install -r`, every deploy, so the pinned versions — Playwright
+   included — always match the deployed head), then
+   `python -m playwright install chromium` (a no-op when the matching
+   Chromium is already cached). A failure of either aborts the deploy like a
+   failing gate. A source without `requirements.txt` (`megans`) instead gets
+   `django-allauth` installed on demand when its import fails, exactly like
+   gunicorn; `django-allauth` requires a current Django, so that install may
+   upgrade a host Django older than 4.2.16. Chromium's OS libraries are a
+   one-time root step on the host: `<venv>/bin/python -m playwright
+   install-deps chromium`.
 4. Run the gates in order with the production environment below:
    `manage.py migrate` → `manage.py add_deck_cards` (an idempotent seed: it
    refreshes Lucas's 52 cards and creates only what is missing) →
    `manage.py check` → `manage.py test` (Django's test runner uses a
-   throwaway test database, never `production/db.sqlite3`) →
+   throwaway test database, never `production/db.sqlite3`; its real-browser
+   walk, `FeatureParityEndToEndTests`, fails — never skips — when
+   Playwright or Chromium is missing, because the manager strips the local
+   opt-out `MMM_SKIP_BROWSER_TESTS` from the gate environment) →
    `manage.py collectstatic --noinput`, which builds the served static
    tree in `production/staticfiles/` (see the static tree section below).
    A failing gate records `failure` in `state.json` and aborts before
@@ -429,9 +439,9 @@ secret key, and port for the next `deploy`.
 
 ## Smoke test: local mirror
 
-Run without touching GitHub or port 8000. Prerequisites: the host Python
-has Django installed, and pip can install gunicorn (and installs
-`django-allauth` on demand the same way).
+Run without touching GitHub or port 8000. Prerequisites: pip can install
+the checkout's `requirements.txt` into the host Python and Chromium's OS
+libraries are present (`python -m playwright install-deps chromium` as root).
 
 1. **Mirror.** `git clone --bare <working repo> /tmp/opencode/mmm-mirror.git`
    and note the head sha of `main` (`git rev-parse main`). The mirror holds

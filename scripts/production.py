@@ -219,6 +219,7 @@ def deployment_environment(env_config):
         value = env_config.get(config_name)
         if value:
             environment[env_name] = value
+    environment.pop("MMM_SKIP_BROWSER_TESTS", None)
     return environment
 
 
@@ -263,8 +264,17 @@ def ensure_package(import_name, distribution):
         raise BuildFailure(f"pip install {distribution} failed with exit status {exit_status}\n{output_tail(output)}")
 
 
-def ensure_django_allauth():
-    ensure_package("allauth", "django-allauth")
+def install_requirements(checkout):
+    requirements = checkout / "requirements.txt"
+    if not requirements.is_file():
+        ensure_package("allauth", "django-allauth")
+        return
+    exit_status, output = run_command((sys.executable, "-m", "pip", "install", "-r", str(requirements)), cwd=REPO_ROOT)
+    if exit_status:
+        raise BuildFailure(f"pip install -r requirements.txt failed with exit status {exit_status}\n{output_tail(output)}")
+    exit_status, output = run_command((sys.executable, "-m", "playwright", "install", "chromium"), cwd=REPO_ROOT)
+    if exit_status:
+        raise BuildFailure(f"playwright install chromium failed with exit status {exit_status}\n{output_tail(output)}")
 
 
 def ensure_gunicorn():
@@ -322,7 +332,7 @@ def deploy_production(state, source, url, head_sha):
                 "production: google oauth credentials not found in env.json; "
                 "deploying without live google sign-in"
             )
-        ensure_django_allauth()
+        install_requirements(checkout)
         gate_environment = deployment_environment(env_config)
         for command in GATES:
             exit_status, output = run_command((sys.executable, *command), cwd=checkout, env=gate_environment)

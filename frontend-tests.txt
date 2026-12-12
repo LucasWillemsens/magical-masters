@@ -10,10 +10,12 @@ runner, per AGENTS.md):
   B. Executing the real static JS files in node against a hand-rolled fake DOM
   C. One real-browser walk: FeatureParityEndToEndTests drives headless Chromium
      through Playwright (Python package `playwright` + `playwright install
-     chromium`; not in requirements.txt) against StaticLiveServerTestCase —
+     chromium`; pinned in requirements.txt) against StaticLiveServerTestCase —
      anonymous Play -> confirm -> Draw -> drag a hand card onto #drop-zone-2 ->
-     End turn -> enemy phase -> click the face-down lane card -> Draw. It
-     skips its browser half when Playwright or Chromium is missing. Gotchas:
+     End turn -> enemy phase -> click the face-down lane card -> Draw. Its
+     browser half FAILS when Playwright or Chromium is missing; it skips only
+     with MMM_SKIP_BROWSER_TESTS=1 (local opt-out; the production gate strips
+     it). Gotchas:
      set DJANGO_ALLOW_ASYNC_UNSAFE (Playwright's loop vs the ORM); face-down
      cards carry no data-card-id, only <input name="card_id"> (select with
      :has()); a click-to-flip moves the revealed card out of .cardRow and
