@@ -227,10 +227,18 @@ def publish_pull_request_comment(number, body):
 
 
 AREA_RULES = (
-    ("MMM/views.py", "game flow and page interaction"),
+    ("MMM/board_views.py", "game flow and page interaction"),
+    ("MMM/challenge_views.py", "game flow and page interaction"),
+    ("MMM/collection_views.py", "game flow and page interaction"),
+    ("MMM/demo_views.py", "game flow and page interaction"),
+    ("MMM/play_cookies.py", "game flow and page interaction"),
+    ("MMM/session_preferences.py", "game flow and page interaction"),
+    ("MMM/challenges.py", "challenges and collection"),
+    ("MMM/collection.py", "challenges and collection"),
     ("MMM/api_views.py", "board action handling"),
     ("MMM/models.py", "game rules and card state"),
-    ("MMM/battle_services.py", "battle rules and bot turns"),
+    ("MMM/battle_rules.py", "battle rules and bot turns"),
+    ("MMM/board_presentation.py", "board layout and card animations"),
     ("MMM/special_timeline.py", "special action animations"),
     ("MMM/demo_flow.py", "demo scenario setup"),
     ("MMM/demo_greetings.py", "title page greetings"),

@@ -125,7 +125,7 @@ class PlayNoteTests(unittest.TestCase):
 
     def test_ready_note_carries_url_and_diff_derived_areas(self):
         areas = self.manager.changed_file_areas(
-            ["MMM/views.py", "MMM/jinja2/MMM/board.jinja2", "var/www/static/board.js", "roadmap/x/description.txt"]
+            ["MMM/board_views.py", "MMM/jinja2/MMM/board.jinja2", "var/www/static/board.js", "roadmap/x/description.txt"]
         )
         note = self.manager.ready_play_note(pull(9), "https://pr-9.paintedpillars.com/MMM/", areas)
         self.assertIn("https://pr-9.paintedpillars.com/MMM/", note)
@@ -149,7 +149,7 @@ class PlayNoteTests(unittest.TestCase):
         self.assertNotIn("https://", note)
 
     def test_area_rules_match_exact_files_and_prefixed_paths(self):
-        areas = self.manager.changed_file_areas(["MMM/views.py", "MMM/views.py.extra"])
+        areas = self.manager.changed_file_areas(["MMM/board_views.py", "MMM/board_views.py.extra"])
         self.assertEqual(areas, {"game flow and page interaction": 2})
 
 
@@ -239,7 +239,7 @@ class ManagerHarness(unittest.TestCase):
         self.manager.pull_request = lambda number: next(
             pull_entry for pull_entry in self.pulls if pull_entry["number"] == number
         )
-        self.manager.pull_changed_files = lambda number: ["MMM/views.py", "MMM/jinja2/MMM/board.jinja2"]
+        self.manager.pull_changed_files = lambda number: ["MMM/board_views.py", "MMM/jinja2/MMM/board.jinja2"]
         self.manager.publish_pull_request_comment = self.record_publish
         self.manager.run_command = self.run_command
         self.manager.stop_server = self.record_stop
