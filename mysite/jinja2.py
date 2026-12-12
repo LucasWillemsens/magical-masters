@@ -7,6 +7,7 @@ from django.urls import reverse
 
 from django.utils.timezone import localtime
 
+from MMM.board_presentation import LANE_NAMES
 from MMM.dashboard_data import day_stamp
 from MMM.models import possessive
 
@@ -80,6 +81,10 @@ def playing_card_default_name(card):
     return f"{_RANK_NAMES[_rank_index(card)]} of {_suit(card)[2]}"
 
 
+def lane_name(card):
+    return LANE_NAMES[int(card.cardType)]
+
+
 def environment(**options):
     env = Environment(**options)
     env.undefined = StrictUndefined
@@ -98,5 +103,6 @@ def environment(**options):
         "playing_card_suit_display": playing_card_suit_display,
         "playing_card_default_name": playing_card_default_name,
         "possessive": possessive,
+        "lane_name": lane_name,
     })
     return env

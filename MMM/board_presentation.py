@@ -77,6 +77,7 @@ def context_board(game_cards, participant_id, pre_shuffle_cards=None):
     user_cards = [game_card for game_card in game_cards if game_card.user_id == participant_id]
     pre_shuffle_entries = {card["cardId"]: card for card in pre_shuffle_cards or []}
     for game_card in user_cards:
+        game_card.rotation = ((game_card.id * 7 + 13) % 9) - 4
         pre_shuffle_entry = pre_shuffle_entries.get(game_card.id)
         if pre_shuffle_entry is not None:
             game_card.state.lane = pre_shuffle_entry["sourceLane"]
@@ -126,16 +127,36 @@ def battle_boards(game, viewer_participant, timeline_steps):
     return own_board, enemy_boards
 
 
-def board_blocked_reasons(turn_phase, special_waiting):
-    """The end-turn and draw controls' blocked titles; empty when the control works."""
+def board_controls(turn_phase, special_waiting, turn_allowances):
+    """Labels and blocked titles of the board's controls; a blocked title is empty when the control works."""
+    blocked_titles = turn_allowances["blocked_titles"]
     if turn_phase == "playerMoves":
-        end_turn_reason = END_TURN_MOVES_BLOCKED_TITLE
+        end_turn_blocked_title = END_TURN_MOVES_BLOCKED_TITLE
     elif special_waiting and turn_phase != "enemy":
-        end_turn_reason = SPECIAL_WAITING_MESSAGE
+        end_turn_blocked_title = SPECIAL_WAITING_MESSAGE
     else:
-        end_turn_reason = ""
-    draw_reason = SPECIAL_WAITING_MESSAGE if special_waiting else ""
-    return end_turn_reason, draw_reason
+        end_turn_blocked_title = ""
+    if special_waiting:
+        draw_blocked_title = SPECIAL_WAITING_MESSAGE
+    elif turn_allowances["draws_left"] <= 0:
+        draw_blocked_title = blocked_titles["draw"]
+    else:
+        draw_blocked_title = ""
+    return {
+        "drawBlockedTitle": draw_blocked_title,
+        "playBlockedTitle": blocked_titles["play"] if turn_allowances["plays_left"] <= 0 else "",
+        "flipBlockedTitle": blocked_titles["flip"] if turn_allowances["flips_left"] <= 0 else "",
+        "endTurnLabel": "Skip" if turn_phase == "enemy" else "End turn",
+        "endTurnBlockedTitle": end_turn_blocked_title,
+        "endTurnAutofocus": not end_turn_blocked_title and turn_phase != "enemy",
+    }
+
+
+def mark_blocked_hand_cards(hand_cards, play_blocked_title):
+    for card in hand_cards:
+        card.blockedTitle = play_blocked_title or (
+            HAND_CARD_DECK_BLOCKED_TITLE if card.state.inDeck else ""
+        )
 
 
 def card_flight_plays(card_actions):

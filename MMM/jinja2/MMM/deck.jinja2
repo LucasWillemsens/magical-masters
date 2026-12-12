@@ -1,17 +1,11 @@
 {% extends 'demo_shell.jinja2' %}
+{% import 'MMM/macros.jinja2' as cards %}
 
 {% block title %}Deck{% endblock %}
 
 {% block demo_content %}
 {{ super() }}
-{% import 'MMM/macros.jinja2' as cardMacros %}
-
-<div class="title">
-    <h1> Deck </h1>
-    <p>
-        Your demo deck, team and name.
-    </p>
-</div>
+{{ cards.page_title("Deck", "Your demo deck, team and name.") }}
 
 <div class="players demoIdentity">
     <div class="playersText">
@@ -82,7 +76,7 @@
     {% if deckCards %}
     <ul class="basic-mat">
         {% for card in deckCards %}
-        {{ cardMacros.small_card(card, url('MMM:viewCard', args=[card.id])) }}
+        {{ cards.small_card(card) }}
         {% endfor %}
     </ul>
     {% endif %}

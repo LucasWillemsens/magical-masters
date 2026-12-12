@@ -1,26 +1,50 @@
-{% macro small_card(card, href, assetsDir="") %}
-<li class="cardContainer">
-    <a class="card smallCard{% if card.artSource == "static" %} staticCard {{ card|playing_card_rank_class }} {{ card|playing_card_suit_class }}{% endif %}"
-        href="{{ href }}">
-        {% if card.artSource == "static" %}
-        <span class="rank">{{ card|playing_card_rank_display }}</span>
-        <span class="suit">{{ card|playing_card_suit_display }}</span>
-        {% else %}
-        {% if card.artSource == "" %}
-        <img class="fit-picture" src="{{ static(assetsDir ~ '1flubeltje.jpg')}}" alt="no art of {{card.title}}" />
-        {% else %}
-        <img class="fit-picture" src="{{ static(card.artSource)}}" alt="art of {{card.title}}" />
+{% macro card_face(card, href="", back=False) %}
+<{{ "a" if href else "div" }} class="card{% if back %} back{% endif %} smallCard{% if card.artSource == "static" %} staticCard {{ card|playing_card_rank_class }} {{ card|playing_card_suit_class }}{% endif %}"{% if href %} href="{{ href }}"{% endif %}>
+    {% if card.artSource == "static" %}
+    <span class="rank">{{ card|playing_card_rank_display }}</span>
+    <span class="suit">{{ card|playing_card_suit_display }}</span>
+    {% elif card.artSource == "" %}
+    <img draggable="false" class="fit-picture" src="{{ static('MMM/1flubeltje.jpg') }}" alt="no art of {{ card.title }}" />
+    {% else %}
+    <img draggable="false" class="fit-picture" src="{{ static(card.artSource) }}" alt="art of {{ card.title }}" />
+    {% endif %}
+    <div class="smallCardInfo">
+        {% if card.artSource != "static" %}
+        <p class="cardTitle">{{ card.title }}</p>
         {% endif %}
-        {% endif %}
+        <p class="cardType">{{ card|lane_name }}</p>
+    </div>
+</{{ "a" if href else "div" }}>
+{% endmacro %}
 
-        <div class="smallCardInfo">
-            {% if card.artSource != "static" %}
-            <p class="cardTitle">{{ card.title }}</p>
-            {% endif %}
-            <p class="cardType">
-                {{["Intelligence","Speed","Visciousness","Resolve"][card.cardType]}}
-            </p>
-        </div>
-    </a>
-</li>
+{% macro card_back() %}<div class="card back smallCard"></div>{% endmacro %}
+
+{% macro small_card(card) %}
+<li class="cardContainer">{{ card_face(card, href=url('MMM:viewCard', args=[card.id])) }}</li>
+{% endmacro %}
+
+{% macro profile_picture(player) %}
+<img draggable="false" class="fit-picture" src="{{ static('MMM/' ~ (player.profilePictureSource or 'profile.jpg')) }}"
+    alt="{{ player.name | possessive }} profile picture" />
+{% endmacro %}
+
+{% macro page_title(heading, subtitle="", class_name="title") %}
+<div class="{{ class_name }}">
+    <h1> {{ heading }} </h1>
+    {% if subtitle %}
+    <p> {{ subtitle }} </p>
+    {% endif %}
+</div>
+{% endmacro %}
+
+{% macro link_button(href, label) %}
+<div class="createButton">
+    <a href="{{ href }}" draggable="false">{{ label }}</a>
+</div>
+{% endmacro %}
+
+{% macro submit_button(label) %}
+<div class="createButton">
+    <button type="submit" draggable="false">{{ label }}</button>
+</div>
 {% endmacro %}

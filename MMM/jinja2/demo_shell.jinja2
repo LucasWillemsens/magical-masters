@@ -1,4 +1,5 @@
 {% extends 'base.jinja2' %}
+{% import 'MMM/macros.jinja2' as cards %}
 
 {% block body_class %}demoPage{% endblock %}
 
@@ -75,13 +76,7 @@
             Playing as
         </p>
         <h2>{{ player.name }}</h2>
-        {% if player.profilePictureSource == "" %}
-        <img draggable="false" class="fit-picture" src="{{ static('MMM/profile.jpg')}}"
-            alt="{{player.name | possessive }} profile picture" />
-        {% else %}
-        <img draggable="false" class="fit-picture" src="{{ static('MMM/' ~ player.profilePictureSource)}}"
-            alt="{{player.name | possessive }} profile picture" />
-        {% endif %}
+        {{ cards.profile_picture(player) }}
     </div>
     {% endif %}
 </nav>

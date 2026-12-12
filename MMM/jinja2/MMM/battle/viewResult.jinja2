@@ -1,43 +1,23 @@
 {% extends 'demo_shell.jinja2' %}
+{% import 'MMM/macros.jinja2' as cards %}
 
 {% block back_button %}<a class="backlink" href="{{ url('MMM:viewGameAsPlayer', args=[game.id, player.id]) }}">back</a>{% endblock %}
 
 {% block content %}
-<div class="title">
-    <h1>{{ game.title }} result</h1>
-    {% if lastParticipants %}
-        <p> {{ result }}: 
-        {% for lastParticipant in lastParticipants %}
-            {{ lastParticipants[0].player.name }}
-            {% if not loop.last %}
-            ,
-            {% endif%}
-        {% endfor %}
-        </p>
-    {% else %}
-    <p>The game ended in a draw.</p>
-    {% endif %}
-</div>
+{{ cards.page_title(game.title ~ " result", outcome) }}
 
 <div class="cards">
     <div class="cardsText">
         <h2>Participants</h2>
     </div>
     <ul class="basic-mat">
-        {% for participant in participants %}
+        {% for participant in participantRows %}
         <li>
-            {% if lastParticipants and participant in lastParticipants %}
-            <b>{{ participant.player.name }}</b>
-            {% else %}
-            {{ participant.player.name }}
-            {% endif %}
+            {% if participant.lastStanding %}<b>{{ participant.name }}</b>{% else %}{{ participant.name }}{% endif %}
         </li>
         {% endfor %}
     </ul>
 </div>
 
-<div class="createButton">
-    <a href="{{ playAgainUrl }}" draggable="false">Play again</a>
-</div>
+{{ cards.link_button(playAgainUrl, "Play again") }}
 {% endblock %}
-

@@ -10443,9 +10443,9 @@ class PlayerPageTests(TestCase):
             reverse("MMM:viewPlayer", args=[uppercase.id])
         )
 
-        self.assertContains(lucas_response, "<h1>Lucas' page</h1>")
-        self.assertContains(meg_response, "<h1>Meg&#39;s page</h1>")
-        self.assertContains(uppercase_response, "<h1>MARS' page</h1>")
+        self.assertContains(lucas_response, "<h1>Lucas' page</h1>", html=True)
+        self.assertContains(meg_response, "<h1>Meg's page</h1>", html=True)
+        self.assertContains(uppercase_response, "<h1>MARS' page</h1>", html=True)
         self.assertContains(lucas_response, 'alt="Lucas&#39; profile picture"')
         self.assertContains(meg_response, 'alt="Meg&#39;s profile picture"')
 

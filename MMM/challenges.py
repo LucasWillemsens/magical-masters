@@ -11,9 +11,11 @@ def create_challenge(player_id):
 
 
 def challenge_choices(player_id):
+    card_owner = CardOwnerHistory.objects.filter(cardOwner_id=player_id).first()
     return {
-        "cardOwner": CardOwnerHistory.objects.filter(cardOwner_id=player_id).first(),
-        "decks": Deck.objects.filter(player_id=player_id),
+        "cardOwner": card_owner,
+        "decks": list(Deck.objects.filter(player_id=player_id)),
+        "startingCards": list(card_owner.card.all()) if card_owner else [],
         "players": Player.objects.exclude(id=player_id),
     }
 

@@ -6,14 +6,14 @@ from .challenges import challenge_choices, create_challenge, initialize_challeng
 from .models import Game, Player
 
 
-def _render_game_page(request, game, player_id, player, extra_context):
+def _render_game_page(request, game, player, extra_context):
     context = {
-        "player_id": player_id,
         "player": player,
         "game": game,
         "challenger": game.history.challenger,
-        "battlers": game.history.participants.all(),
-        "assestsDir": "MMM/",
+        "battlers": list(game.history.participants.select_related("player")),
+        "gameMode": "Free for all!" if game.freeForAll else "Unknown game mode!",
+        "roundText": f"Round {game.roundNumber}" if game.roundNumber > 0 else "Game has yet to begin!",
         "returnURL": reverse("MMM:home"),
         "error_message": "",
         **extra_context,
@@ -22,7 +22,7 @@ def _render_game_page(request, game, player_id, player, extra_context):
 
 
 def viewGame(request, game_id):
-    return _render_game_page(request, Game.objects.get(pk=game_id), -1, object(), {})
+    return _render_game_page(request, Game.objects.get(pk=game_id), None, {})
 
 
 def viewGameAsPlayer(request, game_id, player_id):
@@ -30,7 +30,7 @@ def viewGameAsPlayer(request, game_id, player_id):
     player = Player.objects.get(pk=player_id)
     request.session["player_id"] = player_id
     submit_url = reverse("MMM:confirmChallenge", args=(game.id, player_id))
-    return _render_game_page(request, game, player_id, player, {"submitUrl": submit_url})
+    return _render_game_page(request, game, player, {"submitUrl": submit_url})
 
 
 def createGame(request, player_id):
@@ -40,7 +40,6 @@ def createGame(request, player_id):
     context = {
         **challenge_choices(player_id),
         "newGameId": new_game.id,
-        "assestsDir": "MMM/",
         "submitUrl": reverse("MMM:initializeGame"),
         "returnURL": reverse("MMM:viewPlayer", args=(player_id,)),
         "error_message": "",

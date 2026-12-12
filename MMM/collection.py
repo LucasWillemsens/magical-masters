@@ -4,7 +4,8 @@ from django.urls import reverse
 from .battle_rules import game_outcome
 from .models import BattleHistory, Card, CardOwnerHistory, CardType, Player
 
-OWNED_CARD_SORT_KEYS = {"name", "type", "date"}
+OWNED_CARD_SORT_LABELS = {"default": "Default", "name": "Name", "type": "Type", "date": "Date achieved"}
+CHALLENGE_RESULT_BADGES = {True: ("won", "Won"), "fled": ("fled", "Fled")}
 
 
 def admin_overview():
@@ -23,7 +24,19 @@ def first_card_ownership(player_id):
 
 
 def owned_card_sort(requested_sort):
-    return requested_sort if requested_sort in OWNED_CARD_SORT_KEYS else "default"
+    return requested_sort if requested_sort in OWNED_CARD_SORT_LABELS else "default"
+
+
+def owned_card_sort_controls(player, active_sort):
+    player_url = reverse("MMM:viewPlayer", args=(player.id,))
+    return [
+        {
+            "label": label,
+            "href": player_url if sort_key == "default" else f"{player_url}?sort={sort_key}",
+            "active": sort_key == active_sort,
+        }
+        for sort_key, label in OWNED_CARD_SORT_LABELS.items()
+    ]
 
 
 def owned_cards(player, sort_key="default"):
@@ -84,9 +97,16 @@ def _challenge_summary(history, player_id):
         finished, _, survivors = game_outcome(game)
         survivors = survivors or []
 
+    won = _challenge_result_for_player(participants, player_id, finished, survivors)
+    result_class, result_label = CHALLENGE_RESULT_BADGES.get(won, ("lost", "Lost"))
     return {
         "history": history,
         "participants": participants,
+        "opponentNames": [
+            participant.player.name
+            for participant in participants
+            if participant.player_id != history.challenger_id
+        ],
         "lootPileText": history.printLootPile(),
         "game": game,
         "isParticipant": is_participant,
@@ -95,7 +115,8 @@ def _challenge_summary(history, player_id):
         ),
         "finished": finished,
         "survivors": survivors,
-        "won": _challenge_result_for_player(participants, player_id, finished, survivors),
+        "resultClass": result_class,
+        "resultLabel": result_label,
         "boardUrl": (
             reverse("MMM:viewBoard", args=(game.id, player_id))
             if game is not None and is_participant

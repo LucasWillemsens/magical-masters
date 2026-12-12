@@ -10,10 +10,10 @@ from .battle_rules import (
     take_board_action,
 )
 from .board_presentation import (
-    HAND_CARD_DECK_BLOCKED_TITLE,
     battle_boards,
-    board_blocked_reasons,
+    board_controls,
     card_flight_plays,
+    mark_blocked_hand_cards,
     stage_loading_animations,
 )
 from .play_cookies import (
@@ -38,15 +38,14 @@ def _render_board(request, game, participant, finished, turn_phase, action_plays
             action_plays + cookie_play_animations(request.COOKIES, game),
             timeline_steps,
         )
-    end_turn_blocked_reason, draw_blocked_reason = board_blocked_reasons(
-        turn_phase, game.pendingSpecial is not None
-    )
+    turn_allowances = participant.getTurnAllowances()
+    controls = board_controls(turn_phase, game.pendingSpecial is not None, turn_allowances)
+    mark_blocked_hand_cards(own_board["handCards"], controls["playBlockedTitle"])
     context = {
         "player_id": participant.player_id,
         "player": participant.player,
         "current_participant": participant,
         "game": game,
-        "assestsDir": "MMM/",
         "error_message": error_message,
         "actionUrl": reverse("MMM:boardAction", args=(game.id, participant.player_id)),
         "handCards": own_board["handCards"],
@@ -55,13 +54,11 @@ def _render_board(request, game, participant, finished, turn_phase, action_plays
         "ownDeckCount": own_board["deckCount"],
         "ownDeckStack": own_board["deckStack"],
         "ownDeckIndicators": own_board["deckIndicators"],
-        "turnAllowances": participant.getTurnAllowances(),
+        "turnAllowances": turn_allowances,
         "enemyBoards": enemy_boards,
         "turnPhase": turn_phase,
         "pendingSpecial": game.pendingSpecial,
-        "end_turn_blocked_reason": end_turn_blocked_reason,
-        "draw_blocked_reason": draw_blocked_reason,
-        "handCardDeckBlockedTitle": HAND_CARD_DECK_BLOCKED_TITLE,
+        **controls,
         "nextUrl": result_url if finished and turn_phase != "playerMoves" else board_url,
         "actionPlays": action_plays,
         "timelineSteps": timeline_steps,
@@ -153,12 +150,20 @@ def viewResult(request, game_id, player_id):
     finished, win, last_participants = game_outcome(game)
     if not finished:
         return redirect(reverse("MMM:viewBoard", args=(game_id, player_id)))
+    if last_participants:
+        outcome = f"{'winners' if win else 'losers'}: " + ", ".join(
+            last_participant.player.name for last_participant in last_participants
+        )
+    else:
+        outcome = "The game ended in a draw."
     context = {
         "player": participant.player,
         "game": game,
-        "lastParticipants": last_participants,
-        "result": "winners" if win else "losers",
-        "participants": game.history.participants.all(),
+        "outcome": outcome,
+        "participantRows": [
+            {"name": battler.player.name, "lastStanding": battler in (last_participants or [])}
+            for battler in game.history.participants.select_related("player")
+        ],
         "playAgainUrl": reverse("MMM:viewPlayer", args=(player_id,)),
     }
     return render(request, "MMM/battle/viewResult.jinja2", context)

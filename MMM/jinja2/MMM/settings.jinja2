@@ -1,53 +1,42 @@
 {% extends 'demo_shell.jinja2' %}
+{% import 'MMM/macros.jinja2' as cards %}
+
+{% macro toggle_panel(heading, data_name, enabled, state_subject, action_url, control_name) %}
+<div class="demoSettingsPanel">
+    <h2> {{ heading }} </h2>
+    {{ caller() }}
+    <p class="demoSettingState" data-{{ data_name }}="{{ 'enabled' if enabled else 'disabled' }}">
+        {{ state_subject }} {{ 'enabled' if enabled else 'disabled' }}.
+    </p>
+    <form method="post" class="demoNameForm" action="{{ action_url }}">
+        {{ csrf_input }}
+        <input type="hidden" name="enable" value="{{ 'false' if enabled else 'true' }}">
+        <button type="submit" draggable="false">{{ 'Disable' if enabled else 'Enable' }} {{ control_name }}</button>
+    </form>
+</div>
+{% endmacro %}
 
 {% block title %}Settings{% endblock %}
 
 {% block demo_content %}
 {{ super() }}
 <div class="demoSettings">
-    <div class="title">
-        <h1> Settings </h1>
-        <p>
-            Demo preferences. They are kept for this session only.
-        </p>
-    </div>
+    {{ cards.page_title("Settings", "Demo preferences. They are kept for this session only.") }}
 
-    <div class="demoSettingsPanel">
-        <h2> Card zoom </h2>
-        <p>
-            Enlarges board cards in-page while hovering them, without an overlay or fullscreen.
-            Escape releases a zoomed card.
-        </p>
-        <p class="demoSettingState" data-card-zoom="{{ 'enabled' if cardZoomEnabled else 'disabled' }}">
-            Hover card zoom is {% if cardZoomEnabled %}enabled{% else %}disabled{% endif %}.
-        </p>
-        <form method="post" class="demoNameForm" action="{{ toggleZoomUrl }}">
-            {{ csrf_input }}
-            <input type="hidden" name="enable" value="{{ 'false' if cardZoomEnabled else 'true' }}">
-            <button type="submit" draggable="false">
-                {% if cardZoomEnabled %}Disable hover card zoom{% else %}Enable hover card zoom{% endif %}
-            </button>
-        </form>
-    </div>
+    {% call toggle_panel("Card zoom", "card-zoom", cardZoomEnabled, "Hover card zoom is", toggleZoomUrl, "hover card zoom") %}
+    <p>
+        Enlarges board cards in-page while hovering them, without an overlay or fullscreen.
+        Escape releases a zoomed card.
+    </p>
+    {% endcall %}
 
-    <div class="demoSettingsPanel">
-        <h2> Specials autochoose </h2>
-        <p>
-            When a special action fires, it resolves automatically. Turn this
-            off to pause each special the moment it fires and continue it
-            yourself.
-        </p>
-        <p class="demoSettingState" data-specials-autochoose="{{ 'enabled' if specialsAutochoose else 'disabled' }}">
-            Specials autochoose is {% if specialsAutochoose %}enabled{% else %}disabled{% endif %}.
-        </p>
-        <form method="post" class="demoNameForm" action="{{ toggleSpecialsUrl }}">
-            {{ csrf_input }}
-            <input type="hidden" name="enable" value="{{ 'false' if specialsAutochoose else 'true' }}">
-            <button type="submit" draggable="false">
-                {% if specialsAutochoose %}Disable specials autochoose{% else %}Enable specials autochoose{% endif %}
-            </button>
-        </form>
-    </div>
+    {% call toggle_panel("Specials autochoose", "specials-autochoose", specialsAutochoose, "Specials autochoose is", toggleSpecialsUrl, "specials autochoose") %}
+    <p>
+        When a special action fires, it resolves automatically. Turn this
+        off to pause each special the moment it fires and continue it
+        yourself.
+    </p>
+    {% endcall %}
 
     <div class="demoSettingsPanel">
         <h2> Hold duration </h2>
@@ -69,43 +58,21 @@
         </form>
     </div>
 
-    <div class="demoSettingsPanel">
-        <h2> Board sounds </h2>
-        <p>
-            Short effects for what the board does: drawing a card, playing a
-            card, the shuffle of a special, and the ping when your turn ends.
-        </p>
-        <p class="demoSettingState" data-sounds="{{ 'enabled' if soundsEnabled else 'disabled' }}">
-            Board sounds are {% if soundsEnabled %}enabled{% else %}disabled{% endif %}.
-        </p>
-        <form method="post" class="demoNameForm" action="{{ toggleSoundsUrl }}">
-            {{ csrf_input }}
-            <input type="hidden" name="enable" value="{{ 'false' if soundsEnabled else 'true' }}">
-            <button type="submit" draggable="false">
-                {% if soundsEnabled %}Disable board sounds{% else %}Enable board sounds{% endif %}
-            </button>
-        </form>
-    </div>
+    {% call toggle_panel("Board sounds", "sounds", soundsEnabled, "Board sounds are", toggleSoundsUrl, "board sounds") %}
+    <p>
+        Short effects for what the board does: drawing a card, playing a
+        card, the shuffle of a special, and the ping when your turn ends.
+    </p>
+    {% endcall %}
 
     {% if isAdminAccount %}
-    <div class="demoSettingsPanel">
-        <h2> User reports </h2>
-        <p>
-            The report form every Magical Masters page carries for signed-in
-            players, recording their note in roadmap/ideas.md for the agent
-            loop to pick up. Turn it off and no report form is served anywhere.
-        </p>
-        <p class="demoSettingState" data-user-reports="{{ 'enabled' if userReportsEnabled else 'disabled' }}">
-            On-page user reports are {% if userReportsEnabled %}enabled{% else %}disabled{% endif %}.
-        </p>
-        <form method="post" class="demoNameForm" action="{{ toggleUserReportsUrl }}">
-            {{ csrf_input }}
-            <input type="hidden" name="enable" value="{{ 'false' if userReportsEnabled else 'true' }}">
-            <button type="submit" draggable="false">
-                {% if userReportsEnabled %}Disable user reports{% else %}Enable user reports{% endif %}
-            </button>
-        </form>
-    </div>
+    {% call toggle_panel("User reports", "user-reports", userReportsEnabled, "On-page user reports are", toggleUserReportsUrl, "user reports") %}
+    <p>
+        The report form every Magical Masters page carries for signed-in
+        players, recording their note in roadmap/ideas.md for the agent
+        loop to pick up. Turn it off and no report form is served anywhere.
+    </p>
+    {% endcall %}
     {% endif %}
 
     {% if user.is_authenticated %}

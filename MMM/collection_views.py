@@ -10,6 +10,7 @@ from .collection import (
     card_type_name,
     first_card_ownership,
     owned_card_sort,
+    owned_card_sort_controls,
     owned_cards,
     player_challenges,
 )
@@ -25,7 +26,6 @@ def index(request):
         )
     context = {
         **admin_overview(),
-        "assestsDir": "MMM/",
         "dashboardEnabled": settings.DASHBOARD_ENABLED,
     }
     return render(request, "MMM/index.jinja2", context)
@@ -38,9 +38,8 @@ def viewPlayer(request, player_id):
         "player": player,
         "cardOwner": first_card_ownership(player.id),
         "ownedCards": owned_cards(player, active_sort),
-        "activeSort": active_sort,
+        "sortControls": owned_card_sort_controls(player, active_sort),
         "challenges": player_challenges(player),
-        "assestsDir": "MMM/",
         "returnURL": reverse("MMM:home"),
         "error_message": "",
     }
@@ -52,8 +51,8 @@ def viewCard(request, card_id):
     context = {
         "card": card,
         "cardType": card_type_name(card),
-        "symbols": [],
-        "assestsDir": "MMM/",
+        "symbols": list(card.symbols.all()),
+        "ownerships": list(card.ownerHistory.select_related("cardOwner")),
         "returnURL": reverse("MMM:home"),
         "error_message": "",
     }

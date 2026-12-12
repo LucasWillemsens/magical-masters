@@ -1,4 +1,5 @@
 {% extends 'base.jinja2' %}
+{% import 'MMM/macros.jinja2' as cards %}
 
 {% block extra_head %}
 <link rel="stylesheet" href="{{ static('title.css') }}">
@@ -11,9 +12,7 @@
 {% block content %}
 <div class="titlePage">
     <img draggable="false" class="fit-picture title-background" src="{{static('titlepageartWIP.png')}}">
-    <div class="title demoTitle">
-        <h1> Magical Masters </h1>
-    </div>
+    {{ cards.page_title("Magical Masters", class_name="title demoTitle") }}
     <p class="demoGreeting">
         {{ greeting }}
     </p>
