@@ -1308,15 +1308,29 @@ def session_history(session_id):
             return None
         message_rows = connection.execute(
             """
-            SELECT type, data FROM session_message
+            SELECT id, type, data FROM session_message
             WHERE session_id = ?
             ORDER BY seq
             """,
             (session_id,),
         ).fetchall()
+        recorded_parts_by_message = {}
+        if _has_session_part_table(connection):
+            for message_id, part_data in connection.execute(
+                """
+                SELECT message_id, data FROM session_part
+                WHERE session_id = ?
+                ORDER BY message_id, ordinal
+                """,
+                (session_id,),
+            ):
+                recorded_parts_by_message.setdefault(message_id, []).append(json.loads(part_data))
     return {
         "session": _session_brief(session_row, len(message_rows)),
-        "messages": [_history_message(mtype, data) for mtype, data in message_rows],
+        "messages": [
+            _history_message(mtype, data, recorded_parts_by_message.get(message_id))
+            for message_id, mtype, data in message_rows
+        ],
     }
 
 
@@ -1897,6 +1911,15 @@ def _recorded_sessions_by_id(connection, session_ids):
     }
 
 
+def _has_session_part_table(connection):
+    return (
+        connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_part'"
+        ).fetchone()
+        is not None
+    )
+
+
 def _sessions_stating_questions(connection, cutoff_ms):
     briefs = _session_briefs(connection, cutoff_ms)
     if not briefs:
@@ -1904,8 +1927,8 @@ def _sessions_stating_questions(connection, cutoff_ms):
     age_filter, age_parameters = _session_age_filter(cutoff_ms)
     message_rows = connection.execute(
         f"""
-        SELECT sid, data FROM (
-            SELECT m.session_id AS sid, m.data AS data,
+        SELECT sid, mid, data FROM (
+            SELECT m.session_id AS sid, m.id AS mid, m.data AS data,
                    ROW_NUMBER() OVER (
                        PARTITION BY m.session_id ORDER BY m.seq DESC
                    ) AS rn
@@ -1916,13 +1939,29 @@ def _sessions_stating_questions(connection, cutoff_ms):
         """,
         (str(working_repo()), *age_parameters),
     ).fetchall()
+    recorded_texts_by_message = {}
+    if message_rows and _has_session_part_table(connection):
+        last_message_ids = [message_id for _, message_id, _ in message_rows]
+        for message_id, part_text in connection.execute(
+            f"""
+            SELECT message_id, json_extract(data, '$.text') FROM session_part
+            WHERE message_id IN ({",".join("?" for _ in last_message_ids)})
+              AND json_extract(data, '$.text') IS NOT NULL
+            ORDER BY message_id, ordinal
+            """,
+            last_message_ids,
+        ):
+            recorded_texts_by_message.setdefault(message_id, []).append(part_text)
     last_message_texts = {}
-    for session_id, data in message_rows:
+    for session_id, message_id, data in message_rows:
         payload = json.loads(data)
         text_pieces = [payload.get("text") or ""]
-        for part in payload.get("content") or []:
-            if isinstance(part, dict):
-                text_pieces.append(part.get("text") or "")
+        if message_id in recorded_texts_by_message:
+            text_pieces.extend(recorded_texts_by_message[message_id])
+        else:
+            for part in payload.get("content") or []:
+                if isinstance(part, dict):
+                    text_pieces.append(part.get("text") or "")
         last_message_texts[session_id] = _collapsed_text("\n".join(text_pieces)).casefold()
     return [
         {
@@ -1965,6 +2004,31 @@ def _session_brief(session_row, message_count):
 
 def _summary_excerpts(connection, cutoff_ms):
     age_filter, age_parameters = _session_age_filter(cutoff_ms)
+    has_recorded_parts = _has_session_part_table(connection)
+    separate_part_piece = ""
+    embedded_part_guard = ""
+    summary_parameters = [
+        str(working_repo()),
+        *age_parameters,
+        str(working_repo()),
+        *age_parameters,
+    ]
+    if has_recorded_parts:
+        separate_part_piece = f"""
+            UNION ALL
+            SELECT p.session_id, m.seq, p.ordinal, 'assistant',
+                   substr(json_extract(p.data, '$.text'), 1, {SESSION_SUMMARY_EXCERPT_CHARS})
+            FROM session_part AS p
+            JOIN session_message AS m ON m.id = p.message_id
+            WHERE m.type = 'assistant'
+              AND json_extract(p.data, '$.type') = 'text'
+              AND json_extract(p.data, '$.text') IS NOT NULL
+              AND p.session_id IN (SELECT id FROM session_v2 WHERE directory = ?{age_filter})"""
+        embedded_part_guard = """
+              AND NOT EXISTS (
+                  SELECT 1 FROM session_part AS p WHERE p.message_id = m.id
+              )"""
+        summary_parameters.extend([str(working_repo()), *age_parameters])
     rows = connection.execute(
         f"""
         WITH pieces AS (
@@ -1980,7 +2044,7 @@ def _summary_excerpts(connection, cutoff_ms):
             FROM session_message AS m, json_each(m.data, '$.content') AS je
             WHERE m.type = 'assistant'
               AND json_extract(je.value, '$.type') = 'text'
-              AND m.session_id IN (SELECT id FROM session_v2 WHERE directory = ?{age_filter})
+              AND m.session_id IN (SELECT id FROM session_v2 WHERE directory = ?{age_filter}){embedded_part_guard}{separate_part_piece}
         )
         SELECT sid, kind, excerpt FROM (
             SELECT sid, kind, excerpt,
@@ -1988,12 +2052,7 @@ def _summary_excerpts(connection, cutoff_ms):
             FROM pieces
         ) WHERE rn <= {SESSION_SUMMARY_EXCERPTS}
         """,
-        (
-            str(working_repo()),
-            *age_parameters,
-            str(working_repo()),
-            *age_parameters,
-        ),
+        summary_parameters,
     ).fetchall()
     excerpts = {}
     for session_id, kind, excerpt in rows:
@@ -2016,25 +2075,26 @@ def _session_summary(excerpts):
     return "\n".join(lines)
 
 
-def _history_message(mtype, data):
+def _history_message(mtype, data, recorded_parts=None):
     payload = json.loads(data)
     time_created = (payload.get("time") or {}).get("created")
+    message_parts = recorded_parts if recorded_parts else payload.get("content") or []
     message = {
         "type": mtype,
         "timeCreated": _epoch_datetime(time_created) if time_created else None,
         "agent": payload.get("agent") or "",
         "description": payload.get("description") or "",
         "text": _bounded_text(payload.get("text") or payload.get("summary") or ""),
-        "parts": _assistant_parts(payload) if mtype == "assistant" else [],
+        "parts": _assistant_parts(message_parts) if mtype == "assistant" else [],
     }
     if mtype != "assistant" and not message["text"]:
         message["text"] = _event_detail(payload)
     return message
 
 
-def _assistant_parts(payload):
+def _assistant_parts(message_parts):
     parts = []
-    for part in payload.get("content") or []:
+    for part in message_parts:
         kind = part.get("type") or "part"
         if kind == "text":
             parts.append({"kind": kind, "label": "", "text": _bounded_text(part.get("text") or "")})
@@ -2064,6 +2124,15 @@ def _tool_text(part):
     for output_piece in state.get("content") or []:
         if isinstance(output_piece, dict) and output_piece.get("text"):
             lines.append(output_piece["text"])
+    error = state.get("error")
+    if isinstance(error, dict):
+        error_text = error.get("message") or ""
+    elif isinstance(error, str):
+        error_text = error
+    else:
+        error_text = ""
+    if error_text:
+        lines.append(error_text)
     return "\n".join(lines)
 
 
