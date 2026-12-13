@@ -18061,6 +18061,68 @@ assert(overviewBack !== null, 'the improving page links back to the overview');
 fireElement(overviewBack, 'click');
 assert(activeSectionIds().join() === 'overview',
     'the back link returns to the overview');
+const overviewModeHeights = modeSummaries.map((mode) => mode.style.height);
+assert(overviewModeHeights.every((height) => height !== '' && height === overviewModeHeights[0]),
+    'returning to the overview gives every summary the same height');
+const firstModeSummary = modeSummaries[0];
+const verticalSwipeTouch = { identifier: 31, clientX: 200, clientY: 100 };
+fireElement(firstModeSummary, 'touchstart', { changedTouches: [verticalSwipeTouch] });
+documentTouch('touchmove', { ...verticalSwipeTouch, clientX: 204, clientY: 190 });
+documentTouch('touchend', { ...verticalSwipeTouch, clientX: 204, clientY: 190 });
+fireElement(firstModeSummary, 'click');
+assert(activeSectionIds().join() === 'mindmap',
+    'a vertical swipe ending on a summary still opens its mode, as a tap does');
+fireElement(linkInside('mindmap', 'overview'), 'click');
+const horizontalSwipeTouch = { identifier: 32, clientX: 200, clientY: 100 };
+fireElement(firstModeSummary, 'touchstart', { changedTouches: [horizontalSwipeTouch] });
+documentTouch('touchmove', { ...horizontalSwipeTouch, clientX: 110, clientY: 104 });
+documentTouch('touchend', { ...horizontalSwipeTouch, clientX: 110, clientY: 104 });
+fireElement(firstModeSummary, 'click');
+assert(activeSectionIds().join() === 'overview',
+    'a horizontal swipe across a summary glances sideways without opening its mode');
+fireElement(firstModeSummary, 'click');
+assert(activeSectionIds().join() === 'mindmap',
+    'a tap on a summary after the swipe opens its mode');
+fireElement(linkInside('mindmap', 'overview'), 'click');
+const goalSwipeTouch = { identifier: 33, clientX: 200, clientY: 100 };
+fireElement(wipGoalButton, 'touchstart', { changedTouches: [goalSwipeTouch] });
+documentTouch('touchmove', { ...goalSwipeTouch, clientX: 110, clientY: 104 });
+documentTouch('touchend', { ...goalSwipeTouch, clientX: 110, clientY: 104 });
+fireElement(wipGoalButton, 'click', { stopPropagation() {} });
+assert(activeSectionIds().join() === 'overview',
+    'a horizontal swipe starting on a goal in progress glances sideways without opening the planning mindmap');
+fireElement(wipGoalButton, 'click', { stopPropagation() {} });
+assert(activeSectionIds().join() === 'mindmap'
+    && detailName.textContent === wipGoalButton.textContent,
+    'a tap on a goal in progress after the swipe opens it in the planning mindmap');
+fireElement(linkInside('mindmap', 'overview'), 'click');
+const overviewSessionLink = document.querySelector('.dashboardModeSession');
+assert(overviewSessionLink !== null, 'the operational summary lists its recent sessions');
+const sessionSwipeTouch = { identifier: 34, clientX: 200, clientY: 100 };
+fireElement(overviewSessionLink, 'touchstart', { changedTouches: [sessionSwipeTouch] });
+documentTouch('touchmove', { ...sessionSwipeTouch, clientX: 110, clientY: 104 });
+documentTouch('touchend', { ...sessionSwipeTouch, clientX: 110, clientY: 104 });
+const swipedSessionClick = {
+    target: overviewSessionLink,
+    prevented: false,
+    stopped: false,
+    preventDefault() { this.prevented = true; },
+    stopPropagation() { this.stopped = true; },
+};
+fireElement(document.querySelector('.dashboardOverviewModes'), 'click', swipedSessionClick);
+assert(swipedSessionClick.prevented && swipedSessionClick.stopped
+    && activeSectionIds().join() === 'overview',
+    'a horizontal swipe ending on a recent session prevents the click that would leave the overview');
+const tappedSessionClick = {
+    target: overviewSessionLink,
+    prevented: false,
+    stopped: false,
+    preventDefault() { this.prevented = true; },
+    stopPropagation() { this.stopped = true; },
+};
+fireElement(document.querySelector('.dashboardOverviewModes'), 'click', tappedSessionClick);
+assert(!tappedSessionClick.prevented && !tappedSessionClick.stopped,
+    'a tap on a recent session after the swipe reaches the session link');
 console.log(JSON.stringify({
     rootPath: rootCapture.values.path,
     rootOrder: rootCapture.values.order,
@@ -18379,6 +18441,17 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 seq integer NOT NULL,
                 data text NOT NULL
             );
+            CREATE TABLE session_part (
+                message_id text NOT NULL,
+                session_id text NOT NULL,
+                ordinal integer NOT NULL,
+                type text NOT NULL,
+                call_id text,
+                time_created integer NOT NULL,
+                time_updated integer NOT NULL,
+                data text NOT NULL,
+                PRIMARY KEY (message_id, ordinal)
+            );
             """
         )
         for session_id, (created_ms, updated_ms) in session_times.items():
@@ -18421,32 +18494,13 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 ("msg_probe_reasoned", "ses_dashboardprobe", "assistant", 2, json.dumps(
                     {
                         "agent": "coder",
-                        "content": [
-                            {
-                                "type": "reasoning",
-                                "text": "Weigh the zoom fix options against the trusted branch in the board styles.",
-                            },
-                            {
-                                "type": "tool",
-                                "name": "shell",
-                                "state": {
-                                    "status": "completed",
-                                    "input": {"command": "cd repo; grep -R zoom var/www/static"},
-                                    "content": [{"type": "text", "text": "zoom rules live in cards.css"}],
-                                },
-                            },
-                        ],
+                        "content": [],
                     }
                 )),
                 ("msg_probe_reply", "ses_dashboardprobe", "assistant", 3, json.dumps(
                     {
                         "agent": "coder",
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": "Trusted cards zoom too now; the fix is in the board styles.",
-                            }
-                        ],
+                        "content": [],
                     }
                 )),
                 ("msg_probe_synthetic", "ses_dashboardprobe", "synthetic", 4, json.dumps(
@@ -18465,13 +18519,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 ("msg_probe_parked", "ses_dashboardprobe", "assistant", 7, json.dumps(
                     {
                         "agent": "coder",
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": "The zoom fix holds. Which probe colour should the"
-                                        " planned goal's pills carry?",
-                            }
-                        ],
+                        "content": [],
                     }
                 )),
                 ("msg_goal_user", "ses_goalprobe", "user", 1, json.dumps(
@@ -18505,6 +18553,105 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 ("msg_stale_user", "ses_staleprobe", "user", 1, json.dumps(
                     {"text": "Follow up on the unified project tree."}
                 )),
+            ],
+        )
+        dashboardprobe_time = session_times["ses_dashboardprobe"][0]
+        connection.executemany(
+            """
+            INSERT INTO session_part
+                (message_id, session_id, ordinal, type, call_id, time_created, time_updated, data)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (
+                    "msg_probe_reasoned",
+                    "ses_dashboardprobe",
+                    0,
+                    "reasoning",
+                    None,
+                    dashboardprobe_time,
+                    dashboardprobe_time,
+                    json.dumps(
+                        {
+                            "type": "reasoning",
+                            "text": "Weigh the zoom fix options against the trusted branch in the board styles.",
+                        }
+                    ),
+                ),
+                (
+                    "msg_probe_reasoned",
+                    "ses_dashboardprobe",
+                    1,
+                    "tool",
+                    "probe-shell-call",
+                    dashboardprobe_time,
+                    dashboardprobe_time,
+                    json.dumps(
+                        {
+                            "type": "tool",
+                            "name": "shell",
+                            "state": {
+                                "status": "completed",
+                                "input": {"command": "cd repo; grep -R zoom var/www/static"},
+                                "content": [{"type": "text", "text": "zoom rules live in cards.css"}],
+                            },
+                        }
+                    ),
+                ),
+                (
+                    "msg_probe_reasoned",
+                    "ses_dashboardprobe",
+                    2,
+                    "tool",
+                    "probe-read-call",
+                    dashboardprobe_time,
+                    dashboardprobe_time,
+                    json.dumps(
+                        {
+                            "type": "tool",
+                            "name": "read",
+                            "state": {
+                                "status": "error",
+                                "input": {"path": "cards.css"},
+                                "error": {
+                                    "type": "file.not_found",
+                                    "message": "File not found: cards.css (probe tool error)",
+                                },
+                            },
+                        }
+                    ),
+                ),
+                (
+                    "msg_probe_reply",
+                    "ses_dashboardprobe",
+                    0,
+                    "text",
+                    None,
+                    dashboardprobe_time,
+                    dashboardprobe_time,
+                    json.dumps(
+                        {
+                            "type": "text",
+                            "text": "Trusted cards zoom too now; the fix is in the board styles.",
+                        }
+                    ),
+                ),
+                (
+                    "msg_probe_parked",
+                    "ses_dashboardprobe",
+                    0,
+                    "text",
+                    None,
+                    dashboardprobe_time,
+                    dashboardprobe_time,
+                    json.dumps(
+                        {
+                            "type": "text",
+                            "text": "The zoom fix holds. Which probe colour should the"
+                            " planned goal's pills carry?",
+                        }
+                    ),
+                ),
             ],
         )
         connection.commit()
@@ -20305,6 +20452,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "Weigh the zoom fix options",
                             "cd repo; grep -R zoom var/www/static",
                             "zoom rules live in cards.css",
+                            "File not found: cards.css (probe tool error)",
                             "The server restarted while you were working.",
                             "The date is now: Sat Nov 28 2026",
                             "SUMMARY-TAIL-MARKER",
@@ -20414,6 +20562,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                 "Weigh the zoom fix options",
                                 "cd repo; grep -R zoom var/www/static",
                                 "zoom rules live in cards.css",
+                                "File not found: cards.css (probe tool error)",
                                 "Trusted cards zoom too now; the fix is in the board styles.",
                                 "Continuing after restart",
                                 "The server restarted while you were working.",

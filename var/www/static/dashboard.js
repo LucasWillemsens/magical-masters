@@ -1,14 +1,57 @@
 const sectionLinks = Array.from(document.querySelectorAll('.dashboardSectionLink'));
 const overviewModes = Array.from(document.querySelectorAll('.dashboardModeSummary'));
+const overviewContainer = document.querySelector('.dashboardOverviewModes');
 const overviewGoals = Array.from(document.querySelectorAll('.dashboardModeGoal'));
+const overviewSessionLinks = Array.from(document.querySelectorAll('.dashboardModeSession'));
 const sections = Array.from(document.querySelectorAll('.dashboardSection'));
 let mindmapOpenGoal = null;
+
+function syncOverviewModeHeight() {
+    if (overviewContainer === null || overviewModes.length === 0 || overviewContainer.offsetHeight === 0) {
+        return;
+    }
+    const viewportHeight = window.innerHeight
+        || (document.documentElement && document.documentElement.clientHeight) || 0;
+    let reservedBelowHeight = 0;
+    if (typeof getComputedStyle === 'function') {
+        const mainElement = document.querySelector('.dashboardMain');
+        const overviewElement = document.getElementById('overview');
+        if (mainElement !== null && overviewElement !== null) {
+            reservedBelowHeight = (parseFloat(getComputedStyle(mainElement).paddingBottom) || 0)
+                + (parseFloat(getComputedStyle(overviewElement).marginBottom) || 0);
+        }
+    }
+    const availableHeight = viewportHeight > 0
+        ? Math.max(0, viewportHeight - overviewContainer.getBoundingClientRect().top - reservedBelowHeight)
+        : 0;
+    const previousAlignItems = overviewContainer.style.alignItems || '';
+    overviewContainer.style.alignItems = 'flex-start';
+    for (const mode of overviewModes) {
+        mode.style.height = 'auto';
+    }
+    const naturalHeights = overviewModes.map((mode) => mode.offsetHeight);
+    overviewContainer.style.alignItems = previousAlignItems;
+    const shortestNaturalHeight = Math.min(...naturalHeights);
+    if (!(shortestNaturalHeight > 0)) {
+        for (const mode of overviewModes) {
+            mode.style.height = '';
+        }
+        return;
+    }
+    const commonHeight = Math.max(availableHeight, shortestNaturalHeight);
+    for (const mode of overviewModes) {
+        mode.style.height = `${commonHeight}px`;
+    }
+}
 
 function showSection(sectionId) {
     for (const section of sections) {
         section.classList.toggle('active', section.id === sectionId);
     }
     document.body.classList.toggle('dashboardPlanningBoard', sectionId === 'mindmap');
+    if (sectionId === 'overview') {
+        syncOverviewModeHeight();
+    }
 }
 
 function navigateTo(sectionId) {
@@ -23,18 +66,114 @@ if (sections.length > 0) {
         link.addEventListener('click', () => navigateTo(link.dataset.section));
     }
 
+    const OVERVIEW_SWIPE_SLOP_PX = 8;
+    const OVERVIEW_SWIPE_CLICK_SUPPRESSION_MS = 1000;
+    let overviewSwipe = null;
+    let lastOverviewSwipeAt = 0;
+
+    function consumeOverviewSwipeSuppression() {
+        if (lastOverviewSwipeAt === 0) {
+            return false;
+        }
+        const suppressed = Date.now() - lastOverviewSwipeAt < OVERVIEW_SWIPE_CLICK_SUPPRESSION_MS;
+        lastOverviewSwipeAt = 0;
+        return suppressed;
+    }
+
+    function overviewSwipeMovedHorizontally(touch) {
+        const movedX = touch.clientX - overviewSwipe.startX;
+        const movedY = touch.clientY - overviewSwipe.startY;
+        return Math.abs(movedX) > OVERVIEW_SWIPE_SLOP_PX && Math.abs(movedX) > Math.abs(movedY);
+    }
+
+    function moveOverviewSwipe(event) {
+        if (overviewSwipe === null) {
+            return;
+        }
+        const touch = touchWithIdentifier(event.touches, overviewSwipe.identifier);
+        if (touch !== null && overviewSwipeMovedHorizontally(touch)) {
+            overviewSwipe.swiped = true;
+        }
+    }
+
+    function endOverviewSwipe(event) {
+        if (overviewSwipe !== null) {
+            const touch = touchWithIdentifier(event.changedTouches, overviewSwipe.identifier);
+            if (touch !== null && overviewSwipeMovedHorizontally(touch)) {
+                overviewSwipe.swiped = true;
+            }
+            if (overviewSwipe.swiped) {
+                lastOverviewSwipeAt = Date.now();
+            }
+        }
+        overviewSwipe = null;
+        document.removeEventListener('touchmove', moveOverviewSwipe);
+        document.removeEventListener('touchend', endOverviewSwipe);
+        document.removeEventListener('touchcancel', cancelOverviewSwipe);
+    }
+
+    function cancelOverviewSwipe() {
+        overviewSwipe = null;
+        document.removeEventListener('touchmove', moveOverviewSwipe);
+        document.removeEventListener('touchend', endOverviewSwipe);
+        document.removeEventListener('touchcancel', cancelOverviewSwipe);
+    }
+
+    function startOverviewSwipe(event) {
+        if (overviewSwipe !== null) {
+            return;
+        }
+        const touch = event.changedTouches?.[0];
+        if (touch === undefined) {
+            return;
+        }
+        lastOverviewSwipeAt = 0;
+        overviewSwipe = {
+            identifier: touch.identifier,
+            startX: touch.clientX,
+            startY: touch.clientY,
+            swiped: false,
+        };
+        document.addEventListener('touchmove', moveOverviewSwipe, { passive: true });
+        document.addEventListener('touchend', endOverviewSwipe);
+        document.addEventListener('touchcancel', cancelOverviewSwipe);
+    }
+
     for (const goal of overviewGoals) {
         goal.addEventListener('click', (event) => {
             event.stopPropagation();
+            if (consumeOverviewSwipeSuppression()) {
+                return;
+            }
             navigateTo('mindmap');
             if (mindmapOpenGoal !== null) {
                 mindmapOpenGoal(goal.dataset.goalPath);
             }
         });
+        goal.addEventListener('touchstart', startOverviewSwipe, { passive: true });
+    }
+
+    for (const sessionLink of overviewSessionLinks) {
+        sessionLink.addEventListener('touchstart', startOverviewSwipe, { passive: true });
+    }
+
+    if (overviewContainer !== null) {
+        overviewContainer.addEventListener('click', (event) => {
+            if (consumeOverviewSwipeSuppression()) {
+                event.preventDefault();
+                event.stopPropagation();
+            }
+        }, true);
     }
 
     for (const mode of overviewModes) {
-        mode.addEventListener('click', () => navigateTo(mode.dataset.section));
+        mode.addEventListener('click', () => {
+            if (consumeOverviewSwipeSuppression()) {
+                return;
+            }
+            navigateTo(mode.dataset.section);
+        });
+        mode.addEventListener('touchstart', startOverviewSwipe, { passive: true });
     }
 
     const requestedSection = location.hash.slice(1);
@@ -42,6 +181,12 @@ if (sections.length > 0) {
         showSection(requestedSection);
     } else {
         showSection(sections[0].id);
+    }
+
+    window.addEventListener('resize', syncOverviewModeHeight);
+    window.addEventListener('orientationchange', syncOverviewModeHeight);
+    if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === 'function') {
+        document.fonts.ready.then(syncOverviewModeHeight);
     }
 }
 

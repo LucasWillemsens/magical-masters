@@ -67,14 +67,17 @@ body.dashboardTabsEnabled .dashboardSection.active {
 
 .dashboardOverviewModes {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 1rem;
     margin-top: 1rem;
     align-items: stretch;
     min-height: calc(100vh - 11rem);
+    min-height: calc(100dvh - 11rem);
 }
 
 .dashboardModeSummary {
+    box-sizing: border-box;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
     gap: 1rem;
@@ -83,6 +86,28 @@ body.dashboardTabsEnabled .dashboardSection.active {
     border-radius: 8px;
     background: var(--dashboard-panel);
     cursor: pointer;
+}
+
+@media (max-width: 48rem) {
+    .dashboardOverviewModes {
+        display: flex;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        overflow-y: hidden;
+        scroll-snap-type: x mandatory;
+        overscroll-behavior-x: contain;
+        scrollbar-width: none;
+    }
+
+    .dashboardOverviewModes::-webkit-scrollbar {
+        display: none;
+    }
+
+    .dashboardModeSummary {
+        flex: 0 0 100%;
+        scroll-snap-align: start;
+        scroll-snap-stop: always;
+    }
 }
 
 .dashboardModeSummary:hover {
