@@ -18061,6 +18061,28 @@ assert(overviewBack !== null, 'the improving page links back to the overview');
 fireElement(overviewBack, 'click');
 assert(activeSectionIds().join() === 'overview',
     'the back link returns to the overview');
+const overviewModeHeights = modeSummaries.map((mode) => mode.style.height);
+assert(overviewModeHeights.every((height) => height !== '' && height === overviewModeHeights[0]),
+    'returning to the overview gives every summary the same height');
+const firstModeSummary = modeSummaries[0];
+const verticalSwipeTouch = { identifier: 31, clientX: 200, clientY: 100 };
+fireElement(firstModeSummary, 'touchstart', { changedTouches: [verticalSwipeTouch] });
+documentTouch('touchmove', { ...verticalSwipeTouch, clientX: 204, clientY: 190 });
+documentTouch('touchend', { ...verticalSwipeTouch, clientX: 204, clientY: 190 });
+fireElement(firstModeSummary, 'click');
+assert(activeSectionIds().join() === 'mindmap',
+    'a vertical swipe ending on a summary still opens its mode, as a tap does');
+fireElement(linkInside('mindmap', 'overview'), 'click');
+const horizontalSwipeTouch = { identifier: 32, clientX: 200, clientY: 100 };
+fireElement(firstModeSummary, 'touchstart', { changedTouches: [horizontalSwipeTouch] });
+documentTouch('touchmove', { ...horizontalSwipeTouch, clientX: 110, clientY: 104 });
+documentTouch('touchend', { ...horizontalSwipeTouch, clientX: 110, clientY: 104 });
+fireElement(firstModeSummary, 'click');
+assert(activeSectionIds().join() === 'overview',
+    'a horizontal swipe across a summary glances sideways without opening its mode');
+fireElement(firstModeSummary, 'click');
+assert(activeSectionIds().join() === 'mindmap',
+    'a tap on a summary after the swipe opens its mode');
 console.log(JSON.stringify({
     rootPath: rootCapture.values.path,
     rootOrder: rootCapture.values.order,
