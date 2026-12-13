@@ -54,6 +54,7 @@ from .demo_greetings import (
     title_greeting,
 )
 from .models import (
+    BandArticle,
     BattleHistory,
     BattleParticipant,
     Card,
@@ -13675,6 +13676,168 @@ class BandSiteTests(TestCase):
         response = self.client.get(reverse("MMM:titlePage"))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Magical Masters")
+
+    def test_the_admin_publishes_an_article_that_leads_the_band_home_page(self):
+        creation_url = reverse("band_new_article")
+        self.assertEqual(creation_url, "/articles/new/")
+        self.assertRedirects(
+            self.client.get(creation_url),
+            f"{reverse('account_login')}?next={creation_url}",
+        )
+        self.assertRedirects(
+            self.client.post(
+                creation_url,
+                {"title": "New song announcement", "body": "Hello from a stranger."},
+            ),
+            f"{reverse('account_login')}?next={creation_url}",
+        )
+        self.assertEqual(BandArticle.objects.count(), 0)
+        self.assertNotIn(
+            f'href="{creation_url}"', self.client.get("/").content.decode()
+        )
+
+        self.client.force_login(_verified_account("someone.else", "someone.else@gmail.com"))
+        self.assertEqual(self.client.get(creation_url).status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                creation_url,
+                {"title": "New song announcement", "body": "Hello from a stranger."},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(BandArticle.objects.count(), 0)
+        self.assertNotIn(
+            f'href="{creation_url}"', self.client.get("/").content.decode()
+        )
+        self.client.logout()
+
+        copycat = get_user_model().objects.create_user(
+            username="copycat", email=ADMIN_ACCOUNT_EMAIL
+        )
+        EmailAddress.objects.create(
+            user=copycat, email=ADMIN_ACCOUNT_EMAIL, verified=False, primary=True
+        )
+        self.client.force_login(copycat)
+        self.assertEqual(self.client.get(creation_url).status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                creation_url,
+                {"title": "New song announcement", "body": "Hello from a stranger."},
+            ).status_code,
+            403,
+        )
+        self.assertEqual(BandArticle.objects.count(), 0)
+        self.client.logout()
+
+        self.client.force_login(_verified_account("paintedpillars", ADMIN_ACCOUNT_EMAIL))
+        form_page = self.client.get(creation_url)
+        self.assertEqual(form_page.status_code, 200)
+        form_content = form_page.content.decode()
+        for label in ("Title", "Category", "Article text"):
+            self.assertIn(f">{label}</label>", form_content)
+        for field_name in ("title", "category", "body"):
+            self.assertIn(f'name="{field_name}"', form_content)
+        self.assertIn('type="submit"', form_content)
+        self.assertIn(
+            f'href="{creation_url}"', self.client.get("/").content.decode()
+        )
+
+        incomplete = self.client.post(
+            creation_url,
+            {
+                "title": "",
+                "category": "Announcement",
+                "body": "Keep this first paragraph.",
+            },
+        )
+        self.assertEqual(incomplete.status_code, 200)
+        incomplete_content = incomplete.content.decode()
+        self.assertIn("both a title and some text", incomplete_content)
+        self.assertIn("Keep this first paragraph.", incomplete_content)
+        self.assertIn('value="Announcement"', incomplete_content)
+        self.assertEqual(BandArticle.objects.count(), 0)
+
+        incomplete = self.client.post(
+            creation_url,
+            {"title": "New song announcement", "category": "Announcement", "body": ""},
+        )
+        self.assertEqual(incomplete.status_code, 200)
+        incomplete_content = incomplete.content.decode()
+        self.assertIn("both a title and some text", incomplete_content)
+        self.assertIn('value="New song announcement"', incomplete_content)
+        self.assertEqual(BandArticle.objects.count(), 0)
+
+        first_paragraph = (
+            "We <b>recorded</b> a brand new song with a very long story about "
+            "rehearsals, writing together, and finally hearing the finished "
+            "recording play back in the room where the idea first started on a "
+            "quiet evening."
+        )
+        second_paragraph = "Come and hear it live at our next show."
+        submission = {
+            "title": "New song announcement",
+            "category": "Announcement",
+            "body": f"{first_paragraph}\n\n{second_paragraph}",
+        }
+        article_url = reverse(
+            "band_article", kwargs={"slug": "new-song-announcement"}
+        )
+        self.assertRedirects(self.client.post(creation_url, submission), article_url)
+        self.assertEqual(BandArticle.objects.count(), 1)
+
+        article = BandArticle.objects.get(slug="new-song-announcement")
+        expected_date = (
+            f"{article.createdAt.strftime('%B')} {article.createdAt.day}, "
+            f"{article.createdAt.year}"
+        )
+        article_content = self.client.get(article_url).content.decode()
+        self.assertIn("New song announcement", article_content)
+        self.assertIn(expected_date, article_content)
+        self.assertIn("Announcement", article_content)
+        self.assertIn("a brand new song with a very long story", article_content)
+        self.assertIn(second_paragraph, article_content)
+        self.assertIn("&lt;b&gt;recorded&lt;/b&gt;", article_content)
+        self.assertNotIn("<b>recorded</b>", article_content)
+
+        home_content = self.client.get("/").content.decode()
+        archived_title = "Upcoming concert at Noorderlicht in Amsterdam"
+        self.assertLess(
+            home_content.index(f'href="{article_url}"'),
+            home_content.index(archived_title),
+        )
+        segment = home_content[
+            home_content.index(expected_date) : home_content.index(archived_title)
+        ]
+        self.assertIn(expected_date, segment)
+        self.assertIn("Announcement", segment)
+        self.assertIn("brand new song", segment)
+        self.assertIn("…", segment)
+        self.assertNotIn("on a quiet evening.", segment)
+
+        second_article_url = reverse(
+            "band_article", kwargs={"slug": "new-song-announcement-2"}
+        )
+        self.assertRedirects(
+            self.client.post(creation_url, submission), second_article_url
+        )
+        self.assertEqual(BandArticle.objects.count(), 2)
+        self.assertEqual(self.client.get(second_article_url).status_code, 200)
+
+        self.assertRedirects(
+            self.client.post(
+                creation_url,
+                {"title": "New", "category": "", "body": "A short note."},
+            ),
+            reverse("band_article", kwargs={"slug": "new-2"}),
+        )
+        creation_again = self.client.get(creation_url)
+        self.assertEqual(creation_again.status_code, 200)
+        self.assertIn("Publish article", creation_again.content.decode())
+        note_content = self.client.get(
+            reverse("band_article", kwargs={"slug": "new-2"})
+        ).content.decode()
+        self.assertIn("A short note.", note_content)
+        self.assertNotIn("bandNewsCategories", note_content)
 
 
 class ContactFormTests(TestCase):

@@ -15,6 +15,8 @@ urlpatterns = [
     path("songs/", band_views.band_music, name="band_songs"),
     path("about/", band_views.band_about, name="band_about"),
     path("contact/", band_views.band_contact, name="band_contact"),
+    path("articles/new/", band_views.band_new_article, name="band_new_article"),
+    path("articles/<slug:slug>/", band_views.band_article, name="band_article"),
     *band_views.band_post_urlpatterns(),
     path("accounts/", include("allauth.urls")),
     path("MMM/", include("MMM.urls")),

@@ -618,6 +618,17 @@ class GameCard(models.Model):
         return f"{self.card.title} (p{self.user.player.name[:5]} in g{self.game.id}) = {self.state}"
 
 
+class BandArticle(models.Model):
+    title = models.CharField(max_length=255)
+    slug = models.SlugField(max_length=255, unique=True)
+    category = models.CharField(max_length=200, blank=True, default="")
+    body = models.TextField()
+    createdAt = models.DateTimeField(default=timezone.now)
+
+    def __str__(self):
+        return self.title
+
+
 #deployment-level switches only the admin account changes; one row at most,
 #its absence leaving every switch at the field's default
 class SiteSetting(models.Model):

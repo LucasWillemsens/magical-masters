@@ -10,13 +10,13 @@
         {% for item in newsItems %}
         <article class="bandNewsCard bandPost">
             {% if item.image %}
-            <a class="bandNewsPhotoLink" href="{{ url(item.urlName) }}">
+            <a class="bandNewsPhotoLink" href="{{ url(item.urlName) if item.urlName else item.url }}">
                 <img class="bandNewsPhoto" src="{{ static(item.image) }}" alt="">
             </a>
             {% endif %}
             <p class="bandNewsMeta">{{ item.date }} </p>
-            <p class="bandNewsCategories">{{ item.categories|join(' / ') }}</p>
-            <h2 class="bandNewsTitle"><a class="bandNewsLink" href="{{ url(item.urlName) }}">{{ item.title }}</a></h2>
+            {% if item.categories %}<p class="bandNewsCategories">{{ item.categories|join(' / ') }}</p>{% endif %}
+            <h2 class="bandNewsTitle"><a class="bandNewsLink" href="{{ url(item.urlName) if item.urlName else item.url }}">{{ item.title }}</a></h2>
             {% if item.excerpt %}
             <p class="bandNewsExcerpt">{{ item.excerpt }}</p>
             {% endif %}

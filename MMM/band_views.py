@@ -1,7 +1,15 @@
+import re
+
 from django.conf import settings
+from django.contrib.auth.views import redirect_to_login
 from django.core.mail import EmailMessage
-from django.shortcuts import redirect, render
+from django.http import HttpResponseForbidden
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import path, reverse
+from django.utils.text import slugify
+
+from .account_access import is_admin_account
+from .models import BandArticle
 
 BAND_BIO = (
     "What can be said about Painted Pillars? Their music should speak for "
@@ -278,8 +286,97 @@ NEWS_ITEMS = (
 )
 
 
+def article_paragraphs(body):
+    return [
+        paragraph.strip()
+        for paragraph in re.split(r"\n\s*\n", body.strip())
+        if paragraph.strip()
+    ]
+
+
+def published_article_post(article):
+    paragraphs = article_paragraphs(article.body)
+    firstParagraph = paragraphs[0] if paragraphs else ""
+    if len(firstParagraph) > 160:
+        excerpt = firstParagraph[:160].rsplit(" ", 1)[0].rstrip() + "…"
+    else:
+        excerpt = firstParagraph
+    return {
+        "categories": (article.category,) if article.category else (),
+        "date": f"{article.createdAt.strftime('%B')} {article.createdAt.day}, {article.createdAt.year}",
+        "title": article.title,
+        "excerpt": excerpt,
+        "image": None,
+        "url": reverse("band_article", kwargs={"slug": article.slug}),
+        "urlName": None,
+        "content": tuple((("text", paragraph, None),) for paragraph in paragraphs),
+    }
+
+
+def unique_article_slug(title):
+    baseSlug = slugify(title) or "article"
+    slug = baseSlug
+    suffix = 2
+    while slug == "new" or BandArticle.objects.filter(slug=slug).exists():
+        slug = f"{baseSlug}-{suffix}"
+        suffix += 1
+    return slug
+
+
 def band_home(request):
-    return render(request, "MMM/band/home.jinja2", {"newsItems": NEWS_ITEMS})
+    publishedArticles = (
+        published_article_post(article)
+        for article in BandArticle.objects.order_by("-createdAt", "-id")
+    )
+    return render(
+        request,
+        "MMM/band/home.jinja2",
+        {"newsItems": (*publishedArticles, *NEWS_ITEMS)},
+    )
+
+
+def band_new_article(request):
+    if not request.user.is_authenticated:
+        return redirect_to_login(reverse("band_new_article"))
+    if not is_admin_account(request.user):
+        return HttpResponseForbidden(
+            "Creating a band article is accessible only to the designated admin account."
+        )
+    context = {
+        "articleFormError": "",
+        "articleTitle": "",
+        "articleCategory": "",
+        "articleBody": "",
+    }
+    if request.method == "POST":
+        title = request.POST.get("title", "").strip()
+        category = request.POST.get("category", "").strip()
+        body = request.POST.get("body", "").strip()
+        context["articleTitle"] = title
+        context["articleCategory"] = category
+        context["articleBody"] = body
+        if not title or not body:
+            context["articleFormError"] = (
+                "Please give the article both a title and some text."
+            )
+        else:
+            article = BandArticle.objects.create(
+                title=title,
+                slug=unique_article_slug(title),
+                category=category,
+                body=body,
+            )
+            return redirect(
+                reverse("band_article", kwargs={"slug": article.slug})
+            )
+    return render(request, "MMM/band/new_article.jinja2", context)
+
+
+def band_article(request, slug):
+    article = get_object_or_404(BandArticle, slug=slug)
+    return render(
+        request, "MMM/band/post.jinja2", {"post": published_article_post(article)}
+    )
 
 
 def band_music(request):
