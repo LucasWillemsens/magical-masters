@@ -2,6 +2,7 @@ const sectionLinks = Array.from(document.querySelectorAll('.dashboardSectionLink
 const overviewModes = Array.from(document.querySelectorAll('.dashboardModeSummary'));
 const overviewContainer = document.querySelector('.dashboardOverviewModes');
 const overviewGoals = Array.from(document.querySelectorAll('.dashboardModeGoal'));
+const overviewSessionLinks = Array.from(document.querySelectorAll('.dashboardModeSession'));
 const sections = Array.from(document.querySelectorAll('.dashboardSection'));
 let mindmapOpenGoal = null;
 
@@ -65,20 +66,19 @@ if (sections.length > 0) {
         link.addEventListener('click', () => navigateTo(link.dataset.section));
     }
 
-    for (const goal of overviewGoals) {
-        goal.addEventListener('click', (event) => {
-            event.stopPropagation();
-            navigateTo('mindmap');
-            if (mindmapOpenGoal !== null) {
-                mindmapOpenGoal(goal.dataset.goalPath);
-            }
-        });
-    }
-
     const OVERVIEW_SWIPE_SLOP_PX = 8;
     const OVERVIEW_SWIPE_CLICK_SUPPRESSION_MS = 1000;
     let overviewSwipe = null;
     let lastOverviewSwipeAt = 0;
+
+    function consumeOverviewSwipeSuppression() {
+        if (lastOverviewSwipeAt === 0) {
+            return false;
+        }
+        const suppressed = Date.now() - lastOverviewSwipeAt < OVERVIEW_SWIPE_CLICK_SUPPRESSION_MS;
+        lastOverviewSwipeAt = 0;
+        return suppressed;
+    }
 
     function overviewSwipeMovedHorizontally(touch) {
         const movedX = touch.clientX - overviewSwipe.startX;
@@ -119,33 +119,61 @@ if (sections.length > 0) {
         document.removeEventListener('touchcancel', cancelOverviewSwipe);
     }
 
+    function startOverviewSwipe(event) {
+        if (overviewSwipe !== null) {
+            return;
+        }
+        const touch = event.changedTouches?.[0];
+        if (touch === undefined) {
+            return;
+        }
+        lastOverviewSwipeAt = 0;
+        overviewSwipe = {
+            identifier: touch.identifier,
+            startX: touch.clientX,
+            startY: touch.clientY,
+            swiped: false,
+        };
+        document.addEventListener('touchmove', moveOverviewSwipe, { passive: true });
+        document.addEventListener('touchend', endOverviewSwipe);
+        document.addEventListener('touchcancel', cancelOverviewSwipe);
+    }
+
+    for (const goal of overviewGoals) {
+        goal.addEventListener('click', (event) => {
+            event.stopPropagation();
+            if (consumeOverviewSwipeSuppression()) {
+                return;
+            }
+            navigateTo('mindmap');
+            if (mindmapOpenGoal !== null) {
+                mindmapOpenGoal(goal.dataset.goalPath);
+            }
+        });
+        goal.addEventListener('touchstart', startOverviewSwipe, { passive: true });
+    }
+
+    for (const sessionLink of overviewSessionLinks) {
+        sessionLink.addEventListener('touchstart', startOverviewSwipe, { passive: true });
+    }
+
+    if (overviewContainer !== null) {
+        overviewContainer.addEventListener('click', (event) => {
+            if (consumeOverviewSwipeSuppression()) {
+                event.preventDefault();
+                event.stopPropagation();
+            }
+        }, true);
+    }
+
     for (const mode of overviewModes) {
         mode.addEventListener('click', () => {
-            if (lastOverviewSwipeAt !== 0 && Date.now() - lastOverviewSwipeAt < OVERVIEW_SWIPE_CLICK_SUPPRESSION_MS) {
-                lastOverviewSwipeAt = 0;
+            if (consumeOverviewSwipeSuppression()) {
                 return;
             }
             navigateTo(mode.dataset.section);
         });
-        mode.addEventListener('touchstart', (event) => {
-            if (overviewSwipe !== null) {
-                return;
-            }
-            const touch = event.changedTouches?.[0];
-            if (touch === undefined) {
-                return;
-            }
-            lastOverviewSwipeAt = 0;
-            overviewSwipe = {
-                identifier: touch.identifier,
-                startX: touch.clientX,
-                startY: touch.clientY,
-                swiped: false,
-            };
-            document.addEventListener('touchmove', moveOverviewSwipe, { passive: true });
-            document.addEventListener('touchend', endOverviewSwipe);
-            document.addEventListener('touchcancel', cancelOverviewSwipe);
-        }, { passive: true });
+        mode.addEventListener('touchstart', startOverviewSwipe, { passive: true });
     }
 
     const requestedSection = location.hash.slice(1);

@@ -18083,6 +18083,46 @@ assert(activeSectionIds().join() === 'overview',
 fireElement(firstModeSummary, 'click');
 assert(activeSectionIds().join() === 'mindmap',
     'a tap on a summary after the swipe opens its mode');
+fireElement(linkInside('mindmap', 'overview'), 'click');
+const goalSwipeTouch = { identifier: 33, clientX: 200, clientY: 100 };
+fireElement(wipGoalButton, 'touchstart', { changedTouches: [goalSwipeTouch] });
+documentTouch('touchmove', { ...goalSwipeTouch, clientX: 110, clientY: 104 });
+documentTouch('touchend', { ...goalSwipeTouch, clientX: 110, clientY: 104 });
+fireElement(wipGoalButton, 'click', { stopPropagation() {} });
+assert(activeSectionIds().join() === 'overview',
+    'a horizontal swipe starting on a goal in progress glances sideways without opening the planning mindmap');
+fireElement(wipGoalButton, 'click', { stopPropagation() {} });
+assert(activeSectionIds().join() === 'mindmap'
+    && detailName.textContent === wipGoalButton.textContent,
+    'a tap on a goal in progress after the swipe opens it in the planning mindmap');
+fireElement(linkInside('mindmap', 'overview'), 'click');
+const overviewSessionLink = document.querySelector('.dashboardModeSession');
+assert(overviewSessionLink !== null, 'the operational summary lists its recent sessions');
+const sessionSwipeTouch = { identifier: 34, clientX: 200, clientY: 100 };
+fireElement(overviewSessionLink, 'touchstart', { changedTouches: [sessionSwipeTouch] });
+documentTouch('touchmove', { ...sessionSwipeTouch, clientX: 110, clientY: 104 });
+documentTouch('touchend', { ...sessionSwipeTouch, clientX: 110, clientY: 104 });
+const swipedSessionClick = {
+    target: overviewSessionLink,
+    prevented: false,
+    stopped: false,
+    preventDefault() { this.prevented = true; },
+    stopPropagation() { this.stopped = true; },
+};
+fireElement(document.querySelector('.dashboardOverviewModes'), 'click', swipedSessionClick);
+assert(swipedSessionClick.prevented && swipedSessionClick.stopped
+    && activeSectionIds().join() === 'overview',
+    'a horizontal swipe ending on a recent session prevents the click that would leave the overview');
+const tappedSessionClick = {
+    target: overviewSessionLink,
+    prevented: false,
+    stopped: false,
+    preventDefault() { this.prevented = true; },
+    stopPropagation() { this.stopped = true; },
+};
+fireElement(document.querySelector('.dashboardOverviewModes'), 'click', tappedSessionClick);
+assert(!tappedSessionClick.prevented && !tappedSessionClick.stopped,
+    'a tap on a recent session after the swipe reaches the session link');
 console.log(JSON.stringify({
     rootPath: rootCapture.values.path,
     rootOrder: rootCapture.values.order,
