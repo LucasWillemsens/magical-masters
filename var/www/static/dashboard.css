@@ -1240,13 +1240,14 @@ button.dashboardBreadcrumbBlocked {
 .dashboardCandidateActions button:hover,
 .dashboardFileForm button:hover,
 .dashboardMindmapNewGoalForm button:hover:not(:disabled),
-.dashboardPromptSend button:hover {
+.dashboardPromptSend button:hover:not(:disabled) {
     background: var(--dashboard-accent);
     color: #ffffff;
 }
 
 .dashboardCandidateDecisions button:disabled,
-.dashboardMindmapNewGoalForm button:disabled {
+.dashboardMindmapNewGoalForm button:disabled,
+.dashboardPromptSend button:disabled {
     background: var(--dashboard-nav);
     color: var(--dashboard-muted);
     cursor: not-allowed;
@@ -1426,6 +1427,86 @@ button.dashboardBreadcrumbBlocked {
 
 .dashboardHistoryMeta {
     margin: 0.25rem 0 0 0;
+    color: var(--dashboard-muted);
+    font-size: 0.85rem;
+}
+
+.dashboardSessionState {
+    margin: 0.5rem 0 0 0;
+    font-weight: 600;
+}
+
+.dashboardSessionState.running {
+    color: var(--dashboard-accent);
+}
+
+.dashboardSessionState.waiting {
+    color: var(--dashboard-danger);
+}
+
+.dashboardSessionReply {
+    margin-bottom: 1rem;
+}
+
+.dashboardSessionReply label {
+    font-weight: 600;
+}
+
+.dashboardRequest {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    background: var(--dashboard-panel);
+    border: 2px solid var(--dashboard-danger);
+    border-radius: 6px;
+    padding: 0.75rem 1rem;
+    margin-bottom: 1rem;
+}
+
+.dashboardRequest a {
+    color: var(--dashboard-accent);
+    text-decoration: underline;
+}
+
+.dashboardRequest h2 {
+    margin: 0;
+}
+
+.dashboardRequest textarea,
+.dashboardRequest input[type="number"] {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 0.5rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    font: inherit;
+}
+
+.dashboardRequestField {
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    min-width: 0;
+}
+
+.dashboardRequestField legend {
+    font-weight: 600;
+}
+
+.dashboardRequestQuestion {
+    margin: 0 0 0.5rem 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.dashboardChoice {
+    display: flex;
+    gap: 0.5rem;
+    align-items: baseline;
+    margin-bottom: 0.4rem;
+}
+
+.dashboardChoiceDescription {
+    display: block;
     color: var(--dashboard-muted);
     font-size: 0.85rem;
 }

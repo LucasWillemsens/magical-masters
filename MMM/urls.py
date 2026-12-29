@@ -51,6 +51,16 @@ urlpatterns = [
         dashboard_views.sessionHistory,
         name="sessionHistory",
     ),
+    path(
+        "dashboard/session/<str:session_id>/reply/",
+        dashboard_views.replyToSession,
+        name="replyToSession",
+    ),
+    path(
+        "dashboard/session/<str:session_id>/answer/",
+        dashboard_views.answerSessionRequest,
+        name="answerSessionRequest",
+    ),
 
     path("", demo_views.home, name="home"),
     path("title/", demo_views.titlePage, name="titlePage"),

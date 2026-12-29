@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import closing
 from html.parser import HTMLParser
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -18595,7 +18596,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 agent text,
                 model text,
                 time_created integer NOT NULL,
-                time_updated integer NOT NULL
+                time_updated integer NOT NULL,
+                parent_id text
             );
             CREATE TABLE session_message (
                 id text PRIMARY KEY,
@@ -18619,7 +18621,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         )
         for session_id, (created_ms, updated_ms) in session_times.items():
             connection.execute(
-                "INSERT INTO session_v2 VALUES (?, 'probe', ?, ?, '1', 'coder', ?, ?, ?)",
+                "INSERT INTO session_v2 VALUES (?, 'probe', ?, ?, '1', 'coder', ?, ?, ?, NULL)",
                 (
                     session_id,
                     str(directory),
@@ -18636,7 +18638,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 ),
             )
         connection.execute(
-            "INSERT INTO session_v2 VALUES (?, 'probe', '/home/lucas/other-repo', ?, '1', 'coder', ?, ?, ?)",
+            "INSERT INTO session_v2 VALUES (?, 'probe', '/home/lucas/other-repo', ?, '1', 'coder', ?, ?, ?, NULL)",
             (
                 "ses_otherrepoprobe",
                 "Unrelated other repo session",
@@ -18644,6 +18646,9 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 now_ms - 30 * minute_ms,
                 now_ms - 20 * minute_ms,
             ),
+        )
+        connection.execute(
+            "UPDATE session_v2 SET parent_id = 'ses_dashboardprobe' WHERE id = 'ses_emptyprobe'"
         )
         connection.executemany(
             "INSERT INTO session_message (id, session_id, type, seq, data) VALUES (?, ?, ?, ?, ?)",
@@ -18947,6 +18952,39 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         captured_posts = []
         created_prompt_sessions = []
         created_session_infos = []
+        pending_requests = {
+            "form": [
+                {
+                    "id": "frm_probe",
+                    "sessionID": "ses_dashboardprobe",
+                    "title": "Questions",
+                    "fields": [
+                        {
+                            "key": "q0",
+                            "title": "Pill colour",
+                            "description": "Which probe colour do the pills carry?",
+                            "type": "string",
+                            "options": [{"value": "Red", "label": "Red"}, {"value": "Blue", "label": "Blue"}],
+                            "custom": True,
+                        }
+                    ],
+                }
+            ],
+            "permission": [
+                {
+                    "id": "per_probe",
+                    "sessionID": "ses_emptyprobe",
+                    "action": "shell",
+                    "resources": ["git log --probe"],
+                },
+                {
+                    "id": "per_otherrepo",
+                    "sessionID": "ses_otherrepoprobe",
+                    "action": "shell",
+                    "resources": ["git push --other-repo"],
+                },
+            ],
+        }
 
         class _ProbeHandler(BaseHTTPRequestHandler):
             def log_message(self, format, *args):
@@ -18987,6 +19025,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     }
                 elif parsed.path == "/api/experimental/usage/limits":
                     payload = limits_payload
+                elif parsed.path == "/api/permission/request":
+                    payload = {"data": pending_requests["permission"]}
+                elif parsed.path == "/api/form":
+                    payload = {"data": pending_requests["form"]}
                 else:
                     payload = None
                 if payload is None:
@@ -19008,6 +19050,20 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     created_info["agent"] = body.get("agent") or promptprobe_info["agent"]
                     created_info["title"] = body.get("title") or promptprobe_info["title"]
                     created_session_infos.append(created_info)
+                    with closing(sqlite3.connect(Path(scratch) / "opencode.db")) as connection, connection:
+                        connection.execute(
+                            "INSERT OR IGNORE INTO session_v2"
+                            " VALUES (?, 'probe', ?, ?, '1', ?, ?, ?, ?, NULL)",
+                            (
+                                created_info["id"],
+                                str(working_repo),
+                                created_info["title"],
+                                created_info["agent"],
+                                json.dumps(created_info["model"]),
+                                probe_now_ms,
+                                probe_now_ms,
+                            ),
+                        )
                     payload = {"data": created_info}
                 elif (
                     parsed.path == "/api/session/ses_promptprobe/prompt"
@@ -19044,6 +19100,15 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "payload": {"text": body.get("text", "")},
                         }
                     }
+                elif parsed.path.endswith("/reply"):
+                    kind, request_id = parsed.path.split("/")[4:6]
+                    captured_posts.append({"endpoint": kind, "request": request_id, "body": body})
+                    pending_requests[kind] = [
+                        request for request in pending_requests[kind] if request["id"] != request_id
+                    ]
+                    self.send_response(204)
+                    self.end_headers()
+                    return
                 else:
                     payload = None
                 if payload is None:
@@ -19796,9 +19861,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertEqual(sent_new.status_code, 302)
                         self.assertEqual(
                             sent_new["Location"],
-                            dashboard_url + "?prompted=ses_promptprobe#sessions",
-                            "A prompt to a new session lands back on the operational page"
-                            " naming the session the server started for it.",
+                            reverse("MMM:sessionHistory", args=["ses_promptprobe"]) + "?sent=prompt",
+                            "A prompt to a new session lands on that session's own page.",
                         )
                         self.assertEqual(
                             server.capturedPosts[0],
@@ -19823,18 +19887,12 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             },
                             "The new session receives the typed prompt as its text.",
                         )
-                        sent_new_page = self.client.get(sent_new["Location"]).content.decode()
-                        sent_new_view = _DashboardPromptForm()
-                        sent_new_view.feed(sent_new_page)
-                        self.assertEqual(
-                            sent_new_view.savedNote,
-                            "Prompt sent to Probe the titled agent session",
-                            "The confirmation note names the session the prompt reached, under"
-                            " the title the form gave it.",
-                        )
-                        self.assertIsNone(sent_new_view.errorNote)
+                        sent_new_page = self.client.get(sent_new["Location"])
+                        self.assertContains(sent_new_page, "Probe the titled agent session")
+                        self.assertContains(sent_new_page, "Prompt sent")
+                        self.assertContains(sent_new_page, "Running")
                         sent_new_running = _DashboardRunningSessions()
-                        sent_new_running.feed(sent_new_page)
+                        sent_new_running.feed(self.client.get(dashboard_url).content.decode())
                         self.assertIn(
                             "Probe the titled agent session",
                             [row["title"] for row in sent_new_running.rows],
@@ -19850,8 +19908,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertEqual(sent_plain.status_code, 302)
                         self.assertEqual(
                             sent_plain["Location"],
-                            dashboard_url + "?prompted=ses_promptprobe#sessions",
-                            "A prompt that names no agent and no title lands back the same way.",
+                            reverse("MMM:sessionHistory", args=["ses_promptprobe"]) + "?sent=prompt",
+                            "A prompt that names no agent and no title lands the same way.",
                         )
                         self.assertEqual(
                             server.capturedPosts[2],
@@ -19862,15 +19920,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "A prompt that names no agent and no title has the server create"
                             " the session without either, so its own defaults choose.",
                         )
-                        sent_plain_view = _DashboardPromptForm()
-                        sent_plain_view.feed(
-                            self.client.get(sent_plain["Location"]).content.decode()
-                        )
-                        self.assertEqual(
-                            sent_plain_view.savedNote,
-                            "Prompt sent to Probe the dashboard prompt form",
-                            "The confirmation names the session the server titled itself.",
-                        )
+                        with closing(sqlite3.connect(db_path)) as connection, connection:
+                            connection.execute("DELETE FROM session_v2 WHERE id = 'ses_promptprobe'")
 
                         sent_existing = self.client.post(
                             send_prompt_url,
@@ -19882,9 +19933,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertEqual(sent_existing.status_code, 302)
                         self.assertEqual(
                             sent_existing["Location"],
-                            dashboard_url + "?prompted=ses_goalprobe#sessions",
-                            "A prompt to a running session lands back on the operational page"
-                            " naming the session it reached.",
+                            reverse("MMM:sessionHistory", args=["ses_goalprobe"]) + "?sent=prompt",
+                            "A prompt to a running session lands on that session's page.",
                         )
                         self.assertEqual(
                             len([post for post in server.capturedPosts if post["endpoint"] == "create"]),
@@ -19900,17 +19950,6 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             },
                             "The running session receives the typed prompt as its text.",
                         )
-                        sent_existing_view = _DashboardPromptForm()
-                        sent_existing_view.feed(
-                            self.client.get(sent_existing["Location"]).content.decode()
-                        )
-                        self.assertEqual(
-                            sent_existing_view.savedNote,
-                            "Prompt sent to Recolor the roadmap-done-mindmap priority pills",
-                            "The confirmation names the running session the prompt reached.",
-                        )
-                        self.assertIsNone(sent_existing_view.errorNote)
-
                         sent_idle = self.client.post(
                             send_prompt_url,
                             {
@@ -19921,9 +19960,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertEqual(sent_idle.status_code, 302)
                         self.assertEqual(
                             sent_idle["Location"],
-                            dashboard_url + "?prompted=ses_dashboardprobe#sessions",
-                            "A prompt to an idle day-fresh session lands back on the"
-                            " operational page naming the session it reached.",
+                            reverse("MMM:sessionHistory", args=["ses_dashboardprobe"]) + "?sent=prompt",
+                            "A prompt to an idle day-fresh session lands on that session's page.",
                         )
                         self.assertEqual(
                             len([post for post in server.capturedPosts if post["endpoint"] == "create"]),
@@ -19940,18 +19978,6 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "The idle session receives the typed prompt as its text, the"
                             " server resuming it with the reply.",
                         )
-                        sent_idle_view = _DashboardPromptForm()
-                        sent_idle_view.feed(
-                            self.client.get(sent_idle["Location"]).content.decode()
-                        )
-                        self.assertEqual(
-                            sent_idle_view.savedNote,
-                            "Prompt sent to Fix the trusted card hover zoom",
-                            "The confirmation names the idle session the prompt reached, the"
-                            " one its day-fresh listing title shows.",
-                        )
-                        self.assertIsNone(sent_idle_view.errorNote)
-
                         self.assertEqual(
                             self.client.post(
                                 send_prompt_url, {"prompt": "   ", "session": ""}
@@ -20759,9 +20785,73 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             " message in message order.",
                         )
                         self.assertNotIn(-1, message_positions)
-                        history_forms = _DashboardFileForms()
-                        history_forms.feed(history_page)
-                        self.assertEqual(history_forms.forms, {})
+                        self.assertIn("Which probe colour do the pills carry?", history_page)
+                        self.assertIn("git log --probe", history_page)
+                        self.assertNotIn("git push --other-repo", history_page)
+                        reply_url = reverse("MMM:replyToSession", args=["ses_dashboardprobe"])
+                        answer_url = reverse("MMM:answerSessionRequest", args=["ses_dashboardprobe"])
+                        for posted, delivered in (
+                            (
+                                {"request": "frm_probe", "field-q0": "Red", "custom-q0": "Probe purple"},
+                                {
+                                    "endpoint": "form",
+                                    "request": "frm_probe",
+                                    "body": {"answer": {"q0": "Probe purple"}},
+                                },
+                            ),
+                            (
+                                {"request": "per_probe", "decision": "once"},
+                                {
+                                    "endpoint": "permission",
+                                    "request": "per_probe",
+                                    "body": {"decision": "once"},
+                                },
+                            ),
+                        ):
+                            answered = self.client.post(answer_url, posted, follow=True)
+                            self.assertContains(answered, "Answer sent")
+                            self.assertNotContains(answered, posted["request"])
+                            self.assertEqual(server.capturedPosts[-1], delivered)
+                        posts_before = len(server.capturedPosts)
+                        self.assertContains(
+                            self.client.post(answer_url, {"request": "per_otherrepo", "decision": "once"}),
+                            "no longer waiting",
+                            status_code=409,
+                        )
+                        self.assertEqual(
+                            self.client.post(
+                                reverse("MMM:replyToSession", args=["ses_otherrepoprobe"]),
+                                {"prompt": "Probe: another repository."},
+                            ).status_code,
+                            404,
+                        )
+                        self.assertEqual(
+                            len(server.capturedPosts),
+                            posts_before,
+                            "Another repository's session can be neither answered nor prompted.",
+                        )
+                        replied = self.client.post(
+                            reply_url, {"prompt": "Probe: accept the second candidate."}, follow=True
+                        )
+                        self.assertContains(replied, "Prompt sent")
+                        self.assertEqual(
+                            server.capturedPosts[-1],
+                            {
+                                "endpoint": "prompt",
+                                "session": "ses_dashboardprobe",
+                                "body": {"text": "Probe: accept the second candidate."},
+                            },
+                        )
+                        with mock.patch.object(
+                            opencode_server,
+                            "opencode_service_path",
+                            return_value=Path(scratch) / "no-such-service.json",
+                        ):
+                            self.assertContains(
+                                self.client.post(reply_url, {"prompt": "Probe: keep this text."}),
+                                "Probe: keep this text.",
+                                status_code=409,
+                            )
 
                         empty_history = self.client.get(
                             reverse("MMM:sessionHistory", args=["ses_emptyprobe"])
@@ -21928,8 +22018,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertEqual(started_candidate.status_code, 302)
                         self.assertEqual(
                             started_candidate["Location"],
-                            dashboard_url + "?prompted=ses_promptprobe#sessions",
-                            "A candidate's start prompt lands on the operational page naming"
+                            reverse("MMM:sessionHistory", args=["ses_promptprobe"]) + "?sent=prompt",
+                            "A candidate's start prompt lands on the page of"
                             " the session it started.",
                         )
                         self.assertEqual(
@@ -21958,9 +22048,9 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         )
                         started_page = self.client.get(started_candidate["Location"])
                         self.assertIn(
-                            "Prompt sent to Rule candidate: Probe first candidate",
+                            "Rule candidate: Probe first candidate",
                             started_page.content.decode(),
-                            "The confirmation note names the session the candidate's prompt reached.",
+                            "The page names the session the candidate's prompt reached.",
                         )
                         accepted = self.client.post(
                             candidate_accept_url,
@@ -24014,9 +24104,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     self.assertEqual(asked_all.status_code, 302)
                     self.assertEqual(
                         asked_all["Location"],
-                        dashboard_url + "?prompted=ses_promptprobe#sessions",
-                        "The all-files review lands on the operational page naming the"
-                        " session it started.",
+                        reverse("MMM:sessionHistory", args=["ses_promptprobe"]) + "?sent=prompt",
+                        "The all-files review lands on the page of the session it started.",
                     )
                     self.assertEqual(
                         server.capturedPosts[-2],
@@ -24130,8 +24219,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     self.assertEqual(converted.status_code, 302)
                     self.assertEqual(
                         converted["Location"],
-                        dashboard_url + "?prompted=ses_promptprobe#sessions",
-                        "The convert-to-goal prompt lands on the operational page naming"
+                        reverse("MMM:sessionHistory", args=["ses_promptprobe"]) + "?sent=prompt",
+                        "The convert-to-goal prompt lands on the page of"
                         " the session it started.",
                     )
                     self.assertEqual(

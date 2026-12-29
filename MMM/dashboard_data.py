@@ -1300,6 +1300,26 @@ def details_with_recent_sessions(details):
     return enriched_details
 
 
+def session_family(session_id):
+    """Titles by id of the working repository's session and every subagent session beneath it."""
+    with _session_db() as connection:
+        if connection is None:
+            return {}
+        rows = connection.execute(
+            """
+            WITH RECURSIVE family(id, title) AS (
+                SELECT id, title FROM session_v2 WHERE id = ? AND directory = ?
+                UNION
+                SELECT child.id, child.title FROM session_v2 AS child
+                JOIN family ON child.parent_id = family.id
+            )
+            SELECT id, title FROM family
+            """,
+            (session_id, str(working_repo())),
+        ).fetchall()
+    return {family_id: title or "(untitled)" for family_id, title in rows}
+
+
 def session_history(session_id):
     with _session_db() as connection:
         if connection is None:
