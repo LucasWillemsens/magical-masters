@@ -1,0 +1,19 @@
+{% extends 'MMM/band/base.jinja2' %}
+{% block title %}New article &ndash; Painted Pillars{% endblock %}
+
+{% block content %}
+<main class="bandContent">
+    <h1 class="bandPageTitle">New article</h1>
+    {% if articleFormError %}<p class="bandContactError">{{ articleFormError }}</p>{% endif %}
+    <form class="bandContactForm" method="post" action="{{ url('band_new_article') }}">
+        {{ csrf_input }}
+        <label class="bandContactLabel" for="articleTitle">Title</label>
+        <input class="bandContactInput" id="articleTitle" type="text" name="title" value="{{ articleTitle }}" required>
+        <label class="bandContactLabel" for="articleCategory">Category</label>
+        <input class="bandContactInput" id="articleCategory" type="text" name="category" value="{{ articleCategory }}">
+        <label class="bandContactLabel" for="articleBody">Article text</label>
+        <textarea class="bandContactMessage" id="articleBody" name="body" required>{{ articleBody }}</textarea>
+        <button class="bandContactSubmit" type="submit">Publish article</button>
+    </form>
+</main>
+{% endblock %}

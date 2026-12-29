@@ -5,7 +5,7 @@
 <main class="bandContent">
     <article class="bandPost {% if post.image %} large-photo-post {% endif %} ">
         <p class="bandNewsMeta">{{ post.date }}</p>
-        <p class="bandNewsCategories">{{ post.categories|join(' / ') }}</p>
+        {% if post.categories %}<p class="bandNewsCategories">{{ post.categories|join(' / ') }}</p>{% endif %}
         {% if post.image %}
         <img class="bandNewsPhoto" src="{{ static(post.image) }}" alt="">
         {% endif %}
