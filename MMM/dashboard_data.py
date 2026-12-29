@@ -26,6 +26,8 @@ SESSION_SUMMARY_CHARS = 640
 
 SESSION_OUTCOME_EXCERPT_CHARS = 240
 
+SESSION_OUTCOME_CHARS = 20000
+
 MESSAGE_TEXT_CHARS = 4000
 
 OVERVIEW_SUBGOALS = 10
@@ -2119,7 +2121,9 @@ def _session_summary(excerpts):
 
 
 def _session_outcomes(connection, session_ids):
-    """Per session its last written answer in full, and the failure that ended it after that answer."""
+    """Per session its last written answer, and the failure that ended it after that answer."""
+    if not session_ids:
+        return {}
     placeholders = ",".join("?" for _ in session_ids)
     answer_texts = f"""
         SELECT m.session_id, m.seq, je.key AS ordinal, json_extract(je.value, '$.text') AS text
@@ -2148,7 +2152,9 @@ def _session_outcomes(connection, session_ids):
         last_answers[session_id] = (seq, texts + [text] if seq == answer_seq else [text])
     outcomes = {
         session_id: {
-            "answer": "\n\n".join(last_answers.get(session_id, (None, []))[1]),
+            "answer": _bounded_text(
+                "\n\n".join(last_answers.get(session_id, (None, []))[1]), SESSION_OUTCOME_CHARS
+            ),
             "failure": "",
         }
         for session_id in session_ids
