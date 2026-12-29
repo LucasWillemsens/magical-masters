@@ -45,7 +45,6 @@ urlpatterns = [
     path("dashboard/prompt/", dashboard_views.sendPrompt, name="sendPrompt"),
     path("dashboard/ask-critic/", dashboard_views.askCritic, name="askCritic"),
     path("dashboard/publish-changes/", dashboard_views.publishChanges, name="publishChanges"),
-    path("dashboard/return-to-main/", dashboard_views.returnToMain, name="returnToMain"),
     path("dashboard/merge-pr/", dashboard_views.mergePullRequest, name="mergePullRequest"),
     path("dashboard/deploy/", dashboard_views.deployProduction, name="deployProduction"),
     path(

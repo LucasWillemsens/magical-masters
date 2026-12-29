@@ -124,17 +124,6 @@ def publish(key, fingerprint, message, destination):
     return {"text": text, "url": url}
 
 
-def return_to_main():
-    """Switches the working repository to an up-to-date main; git refuses when that would overwrite open changes."""
-    if publishing_blocked():
-        raise ValueError(publishing_blocked())
-    repo = dashboard_data.working_repo()
-    with _publishing_lock(repo):
-        _git(repo, "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main", timeout=NETWORK_TIMEOUT_SECONDS)
-        _git(repo, "switch", "--quiet", "main")
-        _git(repo, "merge", "--quiet", "--ff-only", "refs/remotes/origin/main")
-
-
 def deploy_blocker():
     branch = _branch(dashboard_data.working_repo())
     if branch == "main":

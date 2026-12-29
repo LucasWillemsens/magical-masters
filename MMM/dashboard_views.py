@@ -124,7 +124,6 @@ def dashboard(request):
         "publishingBlocked": open_changes.publishing_blocked(),
         "publishReport": request.session.pop("publishReport", None),
         "publishChangesUrl": reverse("MMM:publishChanges"),
-        "returnToMainUrl": reverse("MMM:returnToMain"),
         "pullRequestLists": [
             {
                 "key": key,
@@ -471,21 +470,6 @@ def publishChanges(request):
         "message": message if failed else "",
         "destination": destination if failed else "",
     }
-    return redirect(reverse("MMM:dashboard") + "#sessions")
-
-
-def returnToMain(request):
-    blocked = _dashboard_gate(request)
-    if blocked:
-        return blocked
-    if request.method != "POST":
-        return redirect(reverse("MMM:dashboard"))
-    if request.POST.get("confirm") != "confirmed":
-        return HttpResponseBadRequest("Confirm the switch first.")
-    try:
-        open_changes.return_to_main()
-    except ValueError as error:
-        return HttpResponseBadRequest(str(error))
     return redirect(reverse("MMM:dashboard") + "#sessions")
 
 

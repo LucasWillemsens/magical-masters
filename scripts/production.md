@@ -270,7 +270,7 @@ deploy resets — to `main` or a new pull request, with the same author. It
 builds the commit outside the checkout and updates the checkout only after
 GitHub has it. Files that look like secrets or databases are never included.
 The redeploy button is blocked while the working repository is off `main`,
-because this manager refuses that deploy; the page offers the switch back.
+because this manager refuses that deploy; the page says so.
 `MMM_PRODUCTION_MANAGER` and `MMM_PRODUCTION_DEPLOYMENTS_DIR` let the
 dashboard's redeploy button run this same manager against the same state,
 logging to `production/deploy.log`, whichever source is served.

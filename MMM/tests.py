@@ -23092,8 +23092,6 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     ).status_code,
                     400,
                 )
-                self.client.post(reverse("MMM:returnToMain"), {"confirm": "confirmed"})
-                self.assertEqual(git(working, "symbolic-ref", "--short", "HEAD"), "main")
 
     def test_the_operational_page_leads_with_open_changes_and_merges_a_pull_request(self):
         dashboard_url = reverse("MMM:dashboard")

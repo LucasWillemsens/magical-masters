@@ -622,16 +622,6 @@
         {% endif %}
         {% if deployBlocker %}
         <p class="dashboardErrorNote">{{ deployBlocker }}</p>
-        {% if not publishingBlocked %}
-        <form method="post" class="dashboardConfirmForm" action="{{ returnToMainUrl }}">
-            {{ csrf_input }}
-            <label class="dashboardConfirmLabel">
-                <input type="checkbox" name="confirm" value="confirmed">
-                Confirm that no agent is still working on that branch
-            </label>
-            <button type="submit" class="dashboardConfirmButton" disabled title="Check the confirmation first — agents share this checkout.">Switch it to main</button>
-        </form>
-        {% endif %}
         <button type="button" class="dashboardConfirmButton" disabled title="{{ deployBlocker }}">Redeploy to prod</button>
         {% else %}
         <form method="post" class="dashboardConfirmForm dashboardRedeployForm" action="{{ deployProductionUrl }}">
