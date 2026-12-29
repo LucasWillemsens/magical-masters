@@ -448,7 +448,11 @@ def sessionHistory(request, session_id):
     return render(
         request,
         "MMM/dashboard_session.jinja2",
-        {"session": history["session"], "sessionMessages": history["messages"]},
+        {
+            "session": history["session"],
+            "outcome": history["outcome"],
+            "sessionMessages": history["messages"],
+        },
     )
 
 

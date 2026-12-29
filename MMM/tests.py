@@ -16336,8 +16336,8 @@ class _DashboardOrderLists(HTMLParser):
 class _DashboardSessions(HTMLParser):
     """Walks the rendered dashboard's sessions section and records the
     listing table's column labels, every row's title with its created
-    and updated clock times, its summary, and the history link it
-    opens, the empty state's text when no session renders, and every
+    and updated clock times, its outcome, its summary, and the history
+    link it opens, the empty state's text when no session renders, and every
     anchor of the section with the target it opens — so the listing's
     concise shape is asserted as rendered structure: no session id, no
     agent, no model, no message count among its columns, the date
@@ -16345,7 +16345,7 @@ class _DashboardSessions(HTMLParser):
     initially, and the older ones reachable through the control that
     follows the table."""
 
-    ROW_FIELDS = ("title", "created", "updated", "summary")
+    ROW_FIELDS = ("title", "created", "updated", "outcome", "summary")
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -18716,6 +18716,9 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 ("msg_stale_user", "ses_staleprobe", "user", 1, json.dumps(
                     {"text": "Follow up on the unified project tree."}
                 )),
+                ("msg_stale_idle", "ses_staleprobe", "idle", 2, json.dumps(
+                    {"outcome": "failed", "error": {"message": "Probe credit balance is too low."}}
+                )),
             ],
         )
         dashboardprobe_time = session_times["ses_dashboardprobe"][0]
@@ -18811,7 +18814,9 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         {
                             "type": "text",
                             "text": "The zoom fix holds. Which probe colour should the"
-                            " planned goal's pills carry?",
+                            " planned goal's pills carry? "
+                            + "Every checked card zooms. " * 200
+                            + "OUTCOME-TAIL-MARKER",
                         }
                     ),
                 ),
@@ -20562,7 +20567,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         sessions_view.feed(page)
                         self.assertEqual(
                             sessions_view.headers,
-                            ["Title", "Created", "Updated", "Summary", "History"],
+                            ["Title", "Created", "Updated", "Outcome", "Summary", "History"],
                             "The session listing keeps only concise columns — no session id,"
                             " agent, model, or message count among them.",
                         )
@@ -20619,8 +20624,17 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "The server restarted while you were working.",
                             "The date is now: Sat Nov 28 2026",
                             "SUMMARY-TAIL-MARKER",
+                            "OUTCOME-TAIL-MARKER",
                         ):
                             self.assertNotIn(internal_text, page)
+                        self.assertEqual(
+                            sessions_view.rows[0]["outcome"],
+                            "The first goal's pill carries the hottest hue now.",
+                        )
+                        self.assertTrue(
+                            sessions_view.rows[1]["outcome"].startswith("The zoom fix holds."),
+                            "The listing shows how the session's last answer starts.",
+                        )
                         self.assertIn(
                             (
                                 dashboard_url + "?sessions=all#sessions",
@@ -20648,6 +20662,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             ],
                             "The control widens the listing to every recorded session of the"
                             " repository, newest first.",
+                        )
+                        self.assertEqual(
+                            all_sessions_view.rows[4]["outcome"],
+                            "Failed: Probe credit balance is too low.",
                         )
                         self.assertIn(
                             (dashboard_url + "#sessions", "Show only the last 24 hours"),
@@ -20721,6 +20739,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         message_positions = [
                             history_page.find(text)
                             for text in (
+                                "OUTCOME-TAIL-MARKER",
                                 "Fix the hover zoom so trusted cards zoom too.",
                                 "Weigh the zoom fix options",
                                 "cd repo; grep -R zoom var/www/static",
@@ -20736,7 +20755,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertEqual(
                             message_positions,
                             sorted(message_positions),
-                            "The session history must render every message in message order.",
+                            "The session page leads with the complete last answer, then renders every"
+                            " message in message order.",
                         )
                         self.assertNotIn(-1, message_positions)
                         history_forms = _DashboardFileForms()

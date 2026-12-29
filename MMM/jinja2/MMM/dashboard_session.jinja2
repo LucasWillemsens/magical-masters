@@ -24,6 +24,18 @@
             updated <span title="{{ printLocalTime(session.timeUpdated) }}">{{ printDayStamp(session.timeUpdated) }}</span>
         </p>
     </div>
+    {% if sessionMessages %}
+    <section class="dashboardOutcome">
+        <h2>Outcome</h2>
+        {% if outcome.failure %}<p class="dashboardOutcomeFailure">{{ outcome.failure }}</p>{% endif %}
+        {% if outcome.answer %}
+        <div class="dashboardOutcomeText">{{ outcome.answer }}</div>
+        {% elif not outcome.failure %}
+        <p class="dashboardEmpty">This session has not written an answer yet.</p>
+        {% endif %}
+    </section>
+    <h2>Full history</h2>
+    {% endif %}
     {% for message in sessionMessages %}
     <div class="dashboardMessage {{ message.type }}">
         <p class="dashboardMessageHead">

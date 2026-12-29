@@ -476,6 +476,7 @@
                         <th>Title</th>
                         <th>Created</th>
                         <th>Updated</th>
+                        <th>Outcome</th>
                         <th>Summary</th>
                         <th>History</th>
                     </tr>
@@ -486,6 +487,7 @@
                         <td>{{ session.title }}</td>
                         <td>{{ printClockTime(session.timeCreated) }}</td>
                         <td>{{ printClockTime(session.timeUpdated) }}</td>
+                        <td class="dashboardOutcomeExcerpt">{{ session.outcomeExcerpt }}</td>
                         <td class="dashboardSummary">{{ session.summary }}</td>
                         <td><a class="dashboardSessionLink" href="{{ url('MMM:sessionHistory', args=[session.id]) }}">Open history</a></td>
                     </tr>

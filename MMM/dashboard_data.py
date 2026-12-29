@@ -24,6 +24,8 @@ SESSION_SUMMARY_EXCERPT_CHARS = 320
 
 SESSION_SUMMARY_CHARS = 640
 
+SESSION_OUTCOME_EXCERPT_CHARS = 240
+
 MESSAGE_TEXT_CHARS = 4000
 
 OVERVIEW_SUBGOALS = 10
@@ -1129,7 +1131,13 @@ def opencode_sessions(max_age_hours=SESSION_LISTING_HOURS):
         cutoff_ms = _session_age_cutoff_ms(max_age_hours)
         sessions = _session_briefs(connection, cutoff_ms)
         summary_excerpts = _summary_excerpts(connection, cutoff_ms)
+        outcomes = _session_outcomes(connection, [session["id"] for session in sessions])
     for session in sessions:
+        outcome = outcomes[session["id"]]
+        session["outcomeExcerpt"] = _bounded_text(
+            _collapsed_text(outcome["failure"] or outcome["answer"]),
+            SESSION_OUTCOME_EXCERPT_CHARS,
+        )
         session["summary"] = _session_summary(summary_excerpts.get(session["id"], []))
     return sessions
 
@@ -1325,7 +1333,9 @@ def session_history(session_id):
                 (session_id,),
             ):
                 recorded_parts_by_message.setdefault(message_id, []).append(json.loads(part_data))
+        outcome = _session_outcomes(connection, [session_id])[session_id]
     return {
+        "outcome": outcome,
         "session": _session_brief(session_row, len(message_rows)),
         "messages": [
             _history_message(mtype, data, recorded_parts_by_message.get(message_id))
@@ -2073,6 +2083,57 @@ def _session_summary(excerpts):
         lines.append(line)
         used_chars += len(line) + 1
     return "\n".join(lines)
+
+
+def _session_outcomes(connection, session_ids):
+    """Per session its last written answer in full, and the failure that ended it after that answer."""
+    placeholders = ",".join("?" for _ in session_ids)
+    answer_texts = f"""
+        SELECT m.session_id, m.seq, je.key AS ordinal, json_extract(je.value, '$.text') AS text
+        FROM session_message AS m, json_each(m.data, '$.content') AS je
+        WHERE m.type = 'assistant'
+          AND json_extract(je.value, '$.type') = 'text'
+          AND m.session_id IN ({placeholders})"""
+    parameters = list(session_ids)
+    if _has_session_part_table(connection):
+        answer_texts += f"""
+        UNION
+        SELECT m.session_id, m.seq, p.ordinal, json_extract(p.data, '$.text')
+        FROM session_part AS p
+        JOIN session_message AS m ON m.id = p.message_id
+        WHERE m.type = 'assistant'
+          AND p.type = 'text'
+          AND m.session_id IN ({placeholders})"""
+        parameters.extend(session_ids)
+    last_answers = {}
+    for session_id, seq, _, text in connection.execute(
+        f"{answer_texts} ORDER BY 1, 2, 3", parameters
+    ):
+        if not (text or "").strip():
+            continue
+        answer_seq, texts = last_answers.get(session_id, (None, []))
+        last_answers[session_id] = (seq, texts + [text] if seq == answer_seq else [text])
+    outcomes = {
+        session_id: {
+            "answer": "\n\n".join(last_answers.get(session_id, (None, []))[1]),
+            "failure": "",
+        }
+        for session_id in session_ids
+    }
+    for session_id, seq, data in connection.execute(
+        f"""
+        SELECT session_id, MAX(seq), data FROM session_message
+        WHERE type = 'idle' AND session_id IN ({placeholders})
+        GROUP BY session_id
+        """,
+        session_ids,
+    ):
+        ending = json.loads(data)
+        answered_later = session_id in last_answers and last_answers[session_id][0] > seq
+        if ending.get("outcome") == "failed" and not answered_later:
+            error_message = (ending.get("error") or {}).get("message") or "no error recorded"
+            outcomes[session_id]["failure"] = f"Failed: {error_message}"
+    return outcomes
 
 
 def _history_message(mtype, data, recorded_parts=None):
