@@ -378,9 +378,9 @@
                         {% endfor %}
                     </ul>
                     {% if changes.branch != 'main' %}
-                    <p class="dashboardEmpty">Published changes leave this checkout until it has the new main; its own {{ changes.branch or 'detached' }} commits are not included.</p>
-                    {% elif changes.unpushed %}
-                    <p class="dashboardEmpty">Pushing to main also pushes the unpushed commits; a pull request leaves them out.</p>
+                    <p class="dashboardEmpty">Published files leave this checkout until it has the merged main; its own {{ changes.branch or 'detached' }} commits are not included.</p>
+                    {% else %}
+                    <p class="dashboardEmpty">With a pull request, the files leave this checkout until it has the merged main.{% if changes.unpushed %} Pushing to main also pushes the unpushed commits; a pull request leaves them out.{% endif %}</p>
                     {% endif %}
                     {% elif not changes.withheld %}
                     <p class="dashboardEmpty">The repository has no open changes.</p>

@@ -30,8 +30,6 @@ SECRET_CONTENT = re.compile(
     rb"|\bsk-ant-[\w-]{20,}|\bAKIA[0-9A-Z]{16}\b|\bGOCSPX-[\w-]{20,}"
 )
 
-COMMIT_AUTHOR = re.compile(r"^(.+?)\s*<(.+)>$")
-
 CONFLICT_STATES = ("DD", "AU", "UD", "UA", "DU", "AA", "UU")
 
 UNFINISHED_OPERATIONS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
@@ -175,9 +173,7 @@ def _is_withheld(path, relative_path):
 
 
 def _commit_tree(repo, tree, parent, message):
-    author = COMMIT_AUTHOR.match(settings.DASHBOARD_GIT_AUTHOR)
-    identity = {"GIT_AUTHOR_NAME": author[1], "GIT_AUTHOR_EMAIL": author[2]} if author else {}
-    return _git(repo, "commit-tree", tree, "-p", parent, "-F", "-", environment=identity, stdin=message + "\n")
+    return _git(repo, "commit-tree", tree, "-p", parent, "-F", "-", stdin=message + "\n")
 
 
 def _replayed_on(repo, remote_main, head, commit, message):

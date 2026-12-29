@@ -266,7 +266,7 @@ never commit. Local and PR deployments, which leave `MMM_WORKING_REPO`
 unset, only save.
 The dashboard's "Commit all open changes" publishes the working repository
 and the game checkout that holds this manager — not the served copy, which a
-deploy resets — to `main` or a new pull request, with the same author. It
+deploy resets — to `main` or a new pull request, authored by the host's git identity. It
 builds the commit outside the checkout and updates the checkout only after
 GitHub has it. Files that look like secrets or databases are never included.
 The redeploy button is blocked while the working repository is off `main`,

@@ -23043,6 +23043,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 (scratch / "gh-fails").touch()
                 refused = publish("pull-request", "game")
                 self.assertContains(refused, "probe gh refusal")
+                self.assertContains(refused, "leave this checkout until it has the merged main", count=2)
                 self.assertContains(refused, "Its reason.", msg_prefix="A failure keeps the typed message.")
                 self.assertEqual(git(game, "status", "--porcelain").count("\n"), 3)
                 self.assertEqual(git(scratch / "game.git", "branch", "--list", "dashboard/*"), "")
@@ -23071,7 +23072,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 )
                 self.assertEqual(
                     git(scratch / "working.git", "log", "-1", "--format=%an|%cn|%s", "main"),
-                    "Probe User|Probe Agent|Probe publish",
+                    "Probe Agent|Probe Agent|Probe publish",
                 )
                 self.assertEqual(git(working, "rev-parse", "HEAD"), git(scratch / "working.git", "rev-parse", "main"))
                 self.assertEqual(git(working, "status", "--porcelain"), "?? .env")
