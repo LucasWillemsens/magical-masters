@@ -1153,38 +1153,17 @@ def has_older_sessions(max_age_hours=SESSION_LISTING_HOURS):
     return row is not None
 
 
-GIT_TIMEOUT_SECONDS = 15
-
 GH_TIMEOUT_SECONDS = 60
 
 
-def open_changes():
-    try:
-        completed = subprocess.run(
-            ["git", "status", "--porcelain"],
-            cwd=working_repo(),
-            capture_output=True,
-            text=True,
-            timeout=GIT_TIMEOUT_SECONDS,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if completed.returncode != 0:
-        return None
-    return [
-        {"state": line[:2].strip(), "path": line[3:]}
-        for line in completed.stdout.splitlines()
-    ]
-
-
-def open_pull_requests():
-    """The working repository's open pull requests as gh lists them —
+def open_pull_requests(repo):
+    """The repository's open pull requests as gh lists them —
     each its number, title, and GitHub url, in gh's own order — None
     when gh cannot answer."""
     try:
         completed = subprocess.run(
             [gh_executable(), "pr", "list", "--json", "number,title,url"],
-            cwd=working_repo(),
+            cwd=repo,
             capture_output=True,
             text=True,
             timeout=GH_TIMEOUT_SECONDS,
@@ -1199,25 +1178,40 @@ def open_pull_requests():
     ]
 
 
-def merge_pull_request(number_text):
+def merge_pull_request(repo, number_text):
     number = number_text.strip()
     if not BASE10_DIGITS.match(number):
         raise ValueError("A pull request is named by its number alone.")
     try:
         completed = subprocess.run(
             [gh_executable(), "pr", "merge", number, "--merge", "--delete-branch"],
-            cwd=working_repo(),
+            cwd=repo,
             capture_output=True,
             text=True,
             timeout=GH_TIMEOUT_SECONDS,
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise ValueError(f"gh could not merge pull request #{number}: {error}")
-    if completed.returncode != 0:
+    if completed.returncode != 0 and not _pull_request_is_merged(repo, number):
         raise ValueError(
             _bounded_text((completed.stderr or completed.stdout).strip(), 400)
         )
     return int(number)
+
+
+def _pull_request_is_merged(repo, number):
+    """gh also fails when only its local cleanup failed after GitHub merged."""
+    try:
+        completed = subprocess.run(
+            [gh_executable(), "pr", "view", number, "--json", "state", "--jq", ".state"],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            timeout=GH_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return completed.returncode == 0 and completed.stdout.strip() == "MERGED"
 
 
 def gh_executable():
@@ -1250,14 +1244,33 @@ def production_deploy_command():
     return [sys.executable, str(production_manager()), "deploy"]
 
 
+def production_directory():
+    deployments_directory = os.environ.get("MMM_PRODUCTION_DEPLOYMENTS_DIR")
+    return (
+        Path(deployments_directory) if deployments_directory else working_repo() / "var" / "deployments"
+    ) / "production"
+
+
+def production_status():
+    """What the production manager last recorded, None before the first deploy."""
+    try:
+        deployment = json.loads((production_directory() / "state.json").read_text())["deployment"]
+    except (OSError, ValueError, KeyError):
+        return None
+    built_at = deployment.get("built_at")
+    return {
+        "status": deployment.get("status") or "undeployed",
+        "commit": (deployment.get("head_sha") or "")[:7],
+        "builtAt": datetime.fromisoformat(built_at) if built_at else None,
+        "failure": (deployment.get("failure") or "").partition("\n")[0],
+    }
+
+
 def deploy_production():
     manager = production_manager()
     if not manager.is_file():
         raise ValueError(f"The production deploy manager {manager} does not exist.")
-    deployments_directory = os.environ.get("MMM_PRODUCTION_DEPLOYMENTS_DIR")
-    deploy_directory = (
-        Path(deployments_directory) if deployments_directory else working_repo() / "var" / "deployments"
-    ) / "production"
+    deploy_directory = production_directory()
     deploy_directory.mkdir(parents=True, exist_ok=True)
     log_handle = open(deploy_directory / "deploy.log", "a")
     try:

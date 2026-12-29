@@ -320,7 +320,7 @@ for (const form of priorityForms) {
 const confirmForms = Array.from(document.querySelectorAll('.dashboardConfirmForm'));
 
 for (const form of confirmForms) {
-    const confirmToggle = form.querySelector('input[type="checkbox"]');
+    const confirmToggle = form.querySelector('input[name="confirm"]');
     const confirmButton = form.querySelector('button[type="submit"]');
     if (confirmToggle === null || confirmButton === null) {
         continue;

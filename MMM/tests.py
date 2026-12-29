@@ -39,6 +39,7 @@ from . import battle_rules
 from . import board_presentation
 from . import play_cookies
 from . import dashboard_data
+from . import open_changes
 from . import opencode_server
 from . import api_docs
 from .band_views import NEWS_ITEMS
@@ -19641,8 +19642,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                     "/scratchpad.md",
                                     "text": "- Parked question: which probe colour should the"
                                     " planned goal's pills carry?",
-                                    "replyHref": dashboard_url
-                                    + "?reply=ses_dashboardprobe#sessions",
+                                    "replyHref": session_history_url + "#sessionReply",
                                     "replyLabel": "Reply to Fix the trusted card hover zoom — it"
                                     " resumes that session",
                                 },
@@ -19836,18 +19836,6 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         )
                         self.assertIsNone(prompt_view.savedNote)
                         self.assertIsNone(prompt_view.errorNote)
-
-                        reply_open = self.client.get(parked_view.rows[2]["replyHref"])
-                        self.assertEqual(reply_open.status_code, 200)
-                        reply_view = _DashboardPromptForm()
-                        reply_view.feed(reply_open.content.decode())
-                        self.assertEqual(
-                            reply_view.selectedSession,
-                            "ses_dashboardprobe",
-                            "The queue's reply link opens the prompt form with the session that"
-                            " parked the question already chosen, so the reply the user types"
-                            " goes to the session that asked it.",
-                        )
 
                         sent_new = self.client.post(
                             send_prompt_url,
@@ -22911,7 +22899,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     f" {completed.returncode}: {(completed.stderr or '').strip()}"
                 )
 
-        git("init", "--quiet")
+        git("init", "--quiet", "-b", "main")
         git("config", "user.name", "Probe Agent")
         git("config", "user.email", "agent@example.com")
         git("add", ".")
@@ -22967,6 +22955,146 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         script_path.chmod(0o755)
         return script_path
 
+    def test_the_admin_publishes_open_changes_of_both_repositories_and_merges_a_game_pull_request(self):
+        self.client.force_login(_verified_account("paintedpillars", ADMIN_ACCOUNT_EMAIL))
+        dashboard_url = reverse("MMM:dashboard")
+        with tempfile.TemporaryDirectory() as scratch:
+            scratch = Path(scratch)
+
+            def git(cwd, *arguments):
+                return subprocess.run(
+                    ("git", "-c", "user.name=Probe", "-c", "user.email=probe@example.com", *arguments),
+                    cwd=cwd, check=True, capture_output=True, text=True,
+                ).stdout.strip()
+
+            for name in ("working", "game"):
+                git(scratch, "init", "--quiet", "--bare", "-b", "main", f"{name}.git")
+                git(scratch, "clone", "--quiet", f"{name}.git", name)
+                git(scratch / name, "switch", "--quiet", "-C", "main")
+                git(scratch / name, "config", "user.name", "Probe Agent")
+                git(scratch / name, "config", "user.email", "agent@example.com")
+                (scratch / name / "kept.md").write_text("Before\n")
+                (scratch / name / "removed.md").write_text("Removed\n")
+                (scratch / name / ".gitignore").write_text("ignored.txt\n")
+                git(scratch / name, "add", ".")
+                git(scratch / name, "commit", "--quiet", "-m", "Baseline")
+                git(scratch / name, "push", "--quiet", "origin", "main")
+            working, game = scratch / "working", scratch / "game"
+            git(game, "switch", "--quiet", "-c", "agent-branch")
+            git(game, "commit", "--quiet", "--allow-empty", "-m", "Unpushed agent commit")
+
+            def change_files(repo):
+                (repo / "kept.md").write_text("After\n")
+                (repo / "removed.md").unlink(missing_ok=True)
+                (repo / "new file.md").write_text("New\n")
+                (repo / "ignored.txt").write_text("Ignored\n")
+                (repo / ".env").write_text("PROBE=secret\n")
+
+            def files_on(name, branch):
+                return git(scratch / f"{name}.git", "ls-tree", "-r", "--name-only", branch).splitlines()
+
+            def publish(destination, *keys):
+                dom = _BrowserDom(self.client.get(dashboard_url).content.decode()).parse()
+                fields = {
+                    element["attributes"].get("name"): element["attributes"].get("value")
+                    for element, _ in dom.elements()
+                    if element["tag"] == "input"
+                }
+                return self.client.post(
+                    reverse("MMM:publishChanges"),
+                    {
+                        **{f"fingerprint-{key}": fields[f"fingerprint-{key}"] for key in keys},
+                        "repository": keys,
+                        "message": "Probe publish\n\nIts reason.",
+                        "destination": destination,
+                        "confirm": "confirmed",
+                    },
+                    follow=True,
+                )
+
+            gh_log = scratch / "gh.log"
+            fake_gh = scratch / "gh"
+            fake_gh.write_text(
+                "#!/bin/sh\n"
+                f'echo "$(basename "$PWD") $*" >> "{gh_log}"\n'
+                'case "$1 $2" in\n'
+                "'pr list') echo '[]';;\n"
+                f"'pr create') [ -e \"{scratch}/gh-fails\" ] && {{ echo 'probe gh refusal' >&2; exit 1; }};"
+                " echo https://github.com/probe/game/pull/7;;\n"
+                "'pr merge') echo 'local cleanup failed' >&2; exit 1;;\n"
+                "'pr view') echo MERGED;;\n"
+                "esac\n"
+            )
+            fake_gh.chmod(0o755)
+            with override_settings(
+                DASHBOARD_ENABLED=True,
+                WORKING_REPO=working,
+                DASHBOARD_GIT_COMMITS=True,
+                DASHBOARD_GIT_AUTHOR="Probe User <user@example.com>",
+            ), mock.patch.object(open_changes, "game_repo", return_value=game), mock.patch.object(
+                dashboard_data, "gh_executable", return_value=str(fake_gh)
+            ), mock.patch.object(
+                dashboard_data, "opencode_db_path", return_value=scratch / "absent.db"
+            ), mock.patch.object(
+                opencode_server, "opencode_service_path", return_value=scratch / "absent.json"
+            ):
+                change_files(working)
+                change_files(game)
+                (scratch / "gh-fails").touch()
+                refused = publish("pull-request", "game")
+                self.assertContains(refused, "probe gh refusal")
+                self.assertContains(refused, "Its reason.", msg_prefix="A failure keeps the typed message.")
+                self.assertEqual(git(game, "status", "--porcelain").count("\n"), 3)
+                self.assertEqual(git(scratch / "game.git", "branch", "--list", "dashboard/*"), "")
+                (scratch / "gh-fails").unlink()
+
+                opened = publish("pull-request", "game")
+                self.assertContains(opened, "https://github.com/probe/game/pull/7")
+                branch = git(scratch / "game.git", "for-each-ref", "--format=%(refname:short)", "refs/heads/dashboard")
+                self.assertEqual(files_on("game", branch), [".gitignore", "kept.md", "new file.md"])
+                self.assertNotIn(
+                    "Unpushed agent commit",
+                    git(scratch / "game.git", "log", "--format=%s", branch),
+                )
+                self.assertEqual(git(game, "symbolic-ref", "--short", "HEAD"), "agent-branch")
+                self.assertEqual(git(game, "status", "--porcelain"), "?? .env")
+                self.assertEqual((game / "kept.md").read_text(), "Before\n")
+
+                git(scratch, "clone", "--quiet", "working.git", "elsewhere")
+                (scratch / "elsewhere" / "elsewhere.md").write_text("Merged on GitHub\n")
+                git(scratch / "elsewhere", "add", ".")
+                git(scratch / "elsewhere", "commit", "--quiet", "-m", "Merged on GitHub")
+                git(scratch / "elsewhere", "push", "--quiet")
+                self.assertContains(publish("main", "working"), "to main on GitHub")
+                self.assertEqual(
+                    files_on("working", "main"), [".gitignore", "elsewhere.md", "kept.md", "new file.md"]
+                )
+                self.assertEqual(
+                    git(scratch / "working.git", "log", "-1", "--format=%an|%cn|%s", "main"),
+                    "Probe User|Probe Agent|Probe publish",
+                )
+                self.assertEqual(git(working, "rev-parse", "HEAD"), git(scratch / "working.git", "rev-parse", "main"))
+                self.assertEqual(git(working, "status", "--porcelain"), "?? .env")
+                self.assertEqual((working / "ignored.txt").read_text(), "Ignored\n")
+
+                merged = self.client.post(
+                    reverse("MMM:mergePullRequest"),
+                    {"repository": "game", "number": "7", "confirm": "confirmed"},
+                    follow=True,
+                )
+                self.assertContains(merged, "Merged pull request #7")
+                self.assertIn("game pr merge 7", gh_log.read_text())
+
+                git(working, "switch", "--quiet", "-c", "agent-branch")
+                self.assertEqual(
+                    self.client.post(
+                        reverse("MMM:deployProduction"), {"confirm": "confirmed"}
+                    ).status_code,
+                    400,
+                )
+                self.client.post(reverse("MMM:returnToMain"), {"confirm": "confirmed"})
+                self.assertEqual(git(working, "symbolic-ref", "--short", "HEAD"), "main")
+
     def test_the_operational_page_leads_with_open_changes_and_merges_a_pull_request(self):
         dashboard_url = reverse("MMM:dashboard")
         merge_pr_url = reverse("MMM:mergePullRequest")
@@ -23002,6 +23130,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     dashboard_data,
                     "gh_executable",
                     return_value=str(fake_gh),
+                ), mock.patch.object(
+                    open_changes,
+                    "game_repo",
+                    return_value=Path(scratch) / "absent-game-repo",
                 ):
                     def problems_panel(page_html):
                         problems_dom = _BrowserDom(page_html).parse()
@@ -23293,6 +23425,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "Sessions",
                             "Token usage",
                             "Pull requests",
+                            "Production",
                         ],
                         "The parked questions keep their place beneath the running"
                         " sessions, the listing and its token usage follow the prompt row,"
@@ -23443,7 +23576,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         "The redeploy form submits its own confirmation.",
                     )
 
-                    unconfirmed_merge = self.client.post(merge_pr_url, {"number": "41"})
+                    unconfirmed_merge = self.client.post(merge_pr_url, {"repository": "working", "number": "41"})
                     self.assertEqual(
                         unconfirmed_merge.status_code,
                         400,
@@ -23460,7 +23593,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     )
 
                     malformed_merge = self.client.post(
-                        merge_pr_url, {"number": "41 --admin", "confirm": "confirmed"}
+                        merge_pr_url, {"repository": "working", "number": "41 --admin", "confirm": "confirmed"}
                     )
                     self.assertEqual(
                         malformed_merge.status_code,
@@ -23474,7 +23607,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     )
 
                     merged = self.client.post(
-                        merge_pr_url, {"number": "41", "confirm": "confirmed"}
+                        merge_pr_url, {"repository": "working", "number": "41", "confirm": "confirmed"}
                     )
                     self.assertEqual(merged.status_code, 302)
                     self.assertEqual(
@@ -23497,7 +23630,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     )
 
                     rejected_merge = self.client.post(
-                        merge_pr_url, {"number": "43", "confirm": "confirmed"}
+                        merge_pr_url, {"repository": "working", "number": "43", "confirm": "confirmed"}
                     )
                     self.assertEqual(
                         rejected_merge.status_code,

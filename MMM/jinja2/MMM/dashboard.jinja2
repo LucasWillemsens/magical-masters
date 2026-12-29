@@ -343,20 +343,68 @@
         <div class="dashboardOperationalTop">
             <div class="dashboardOperationalPanel dashboardOpenChanges" style="--panel-share: 1">
                 <h3>Open changes</h3>
-                {% if openChanges is none %}
-                <p class="dashboardEmpty">git cannot answer — the repository's open changes are unavailable.</p>
-                {% elif openChanges %}
-                <ul class="dashboardOpenChangeList">
-                    {% for change in openChanges %}
-                    <li class="dashboardOpenChange">
-                        <span class="dashboardOpenChangeState">{{ change.state }}</span>
-                        <span class="dashboardOpenChangePath">{{ change.path }}</span>
-                    </li>
-                    {% endfor %}
-                </ul>
+                {% if publishReport %}
+                {% for result in publishReport.results %}
+                {% if result.problem %}
+                <p class="dashboardErrorNote">{{ result.label }}: {{ result.problem }}</p>
                 {% else %}
-                <p class="dashboardEmpty">The repository has no open changes.</p>
+                <p class="dashboardSavedNote">{{ result.label }}: {{ result.text }}{% if result.url %} <a href="{{ result.url }}">{{ result.url }}</a>{% endif %}</p>
                 {% endif %}
+                {% endfor %}
+                {% endif %}
+                <form method="post" class="dashboardConfirmForm dashboardPublishForm" action="{{ publishChangesUrl }}">
+                    {{ csrf_input }}
+                    {% for changes in repositoryChanges %}
+                    <h4>{{ changes.label }}</h4>
+                    {% if not changes.available %}
+                    <p class="dashboardEmpty">git cannot answer — the repository's open changes are unavailable.</p>
+                    {% else %}
+                    <p class="dashboardEmpty">On {{ changes.branch or 'no branch' }}{% if changes.unpushed %} · {{ changes.unpushed }} commit{{ 's' if changes.unpushed != 1 }} not pushed to GitHub{% endif %}</p>
+                    {% if changes.problem %}<p class="dashboardErrorNote">{{ changes.problem }}</p>{% endif %}
+                    {% if changes.files %}
+                    {% if not changes.problem %}
+                    <input type="hidden" name="fingerprint-{{ changes.key }}" value="{{ changes.fingerprint }}">
+                    <label class="dashboardConfirmLabel">
+                        <input type="checkbox" name="repository" value="{{ changes.key }}" checked>
+                        Include these {{ changes.files|length }}
+                    </label>
+                    {% endif %}
+                    <ul class="dashboardOpenChangeList">
+                        {% for change in changes.files %}
+                        <li class="dashboardOpenChange">
+                            <span class="dashboardOpenChangeState">{{ change.state }}</span>
+                            <span class="dashboardOpenChangePath">{{ change.path }}</span>
+                        </li>
+                        {% endfor %}
+                    </ul>
+                    {% if changes.branch != 'main' %}
+                    <p class="dashboardEmpty">Published changes leave this checkout until it has the new main; its own {{ changes.branch or 'detached' }} commits are not included.</p>
+                    {% elif changes.unpushed %}
+                    <p class="dashboardEmpty">Pushing to main also pushes the unpushed commits; a pull request leaves them out.</p>
+                    {% endif %}
+                    {% elif not changes.withheld %}
+                    <p class="dashboardEmpty">The repository has no open changes.</p>
+                    {% endif %}
+                    {% if changes.withheld %}
+                    <p class="dashboardErrorNote">Never committed from here, these look like secrets, databases or nested repositories: {{ changes.withheld|map(attribute='path')|join(', ') }}</p>
+                    {% endif %}
+                    {% endif %}
+                    {% endfor %}
+                    {% if changesToPublish %}
+                    <textarea name="message" rows="3" required aria-label="Commit message" placeholder="Commit message; its first line is the pull request's title">{{ publishReport.message if publishReport }}</textarea>
+                    <label class="dashboardConfirmLabel"><input type="radio" name="destination" value="pull-request" required{% if publishReport and publishReport.destination == 'pull-request' %} checked{% endif %}> Open a pull request</label>
+                    <label class="dashboardConfirmLabel"><input type="radio" name="destination" value="main" required{% if publishReport and publishReport.destination == 'main' %} checked{% endif %}> Push straight to main</label>
+                    {% if publishingBlocked %}
+                    <button type="submit" class="dashboardConfirmButton" disabled title="{{ publishingBlocked }}">Commit all open changes</button>
+                    {% else %}
+                    <label class="dashboardConfirmLabel">
+                        <input type="checkbox" name="confirm" value="confirmed">
+                        Confirm the commit
+                    </label>
+                    <button type="submit" class="dashboardConfirmButton" disabled title="Check the confirmation first — this publishes the files listed above to GitHub.">Commit all open changes</button>
+                    {% endif %}
+                    {% endif %}
+                </form>
             </div>
             <div class="dashboardOperationalPanel" style="--panel-share: 1">
                 <h3>Running sessions</h3>
@@ -450,7 +498,7 @@
                         <select name="session" id="promptSession">
                             <option value="">A new session</option>
                             {% for session in sessions %}
-                            <option value="{{ session.id }}"{% if session.id == replySessionId %} selected{% endif %}>{{ session.title }}</option>
+                            <option value="{{ session.id }}">{{ session.title }}</option>
                             {% endfor %}
                         </select>
                         <label for="promptAgent">Agent</label>
@@ -540,16 +588,19 @@
         {% if deployedProduction %}
         <p class="dashboardSavedNote">Production redeploy started — its gates run in the background; scripts/production.py status reports the outcome.</p>
         {% endif %}
-        {% if pullRequests is none %}
+        {% for list in pullRequestLists %}
+        <h4>{{ list.label }}</h4>
+        {% if list.pullRequests is none %}
         <p class="dashboardEmpty">gh cannot answer — the repository's open pull requests are unavailable.</p>
-        {% elif pullRequests %}
+        {% elif list.pullRequests %}
         <ul class="dashboardPullRequestList">
-            {% for pull_request in pullRequests %}
+            {% for pull_request in list.pullRequests %}
             <li class="dashboardPullRequest">
                 <a class="dashboardPullRequestLink" href="{{ pull_request.url }}">{{ pull_request.title }}</a>
                 <span class="dashboardModeTime">#{{ pull_request.number }}</span>
                 <form method="post" class="dashboardConfirmForm" action="{{ mergePullRequestUrl }}">
                     {{ csrf_input }}
+                    <input type="hidden" name="repository" value="{{ list.key }}">
                     <input type="hidden" name="number" value="{{ pull_request.number }}">
                     <label class="dashboardConfirmLabel">
                         <input type="checkbox" name="confirm" value="confirmed">
@@ -563,6 +614,26 @@
         {% else %}
         <p class="dashboardEmpty">No pull requests are open right now.</p>
         {% endif %}
+        {% endfor %}
+        <h3>Production</h3>
+        {% if productionStatus %}
+        <p class="dashboardProductionStatus">{{ productionStatus.status }} · {{ productionStatus.commit }}{% if productionStatus.builtAt %} · last built {{ printDayStamp(productionStatus.builtAt) }}{% endif %}</p>
+        {% if productionStatus.failure %}<p class="dashboardErrorNote">The last deploy failed: {{ productionStatus.failure }}</p>{% endif %}
+        {% endif %}
+        {% if deployBlocker %}
+        <p class="dashboardErrorNote">{{ deployBlocker }}</p>
+        {% if not publishingBlocked %}
+        <form method="post" class="dashboardConfirmForm" action="{{ returnToMainUrl }}">
+            {{ csrf_input }}
+            <label class="dashboardConfirmLabel">
+                <input type="checkbox" name="confirm" value="confirmed">
+                Confirm that no agent is still working on that branch
+            </label>
+            <button type="submit" class="dashboardConfirmButton" disabled title="Check the confirmation first — agents share this checkout.">Switch it to main</button>
+        </form>
+        {% endif %}
+        <button type="button" class="dashboardConfirmButton" disabled title="{{ deployBlocker }}">Redeploy to prod</button>
+        {% else %}
         <form method="post" class="dashboardConfirmForm dashboardRedeployForm" action="{{ deployProductionUrl }}">
             {{ csrf_input }}
             <label class="dashboardConfirmLabel">
@@ -571,6 +642,7 @@
             </label>
             <button type="submit" class="dashboardConfirmButton" disabled title="Check the confirmation first — the deploy rebuilds production from main and swaps the server.">Redeploy to prod</button>
         </form>
+        {% endif %}
     </section>
 
     <script type="application/json" id="dashboardEntryDetails">{{ entryDetailsJson|safe }}</script>

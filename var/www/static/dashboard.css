@@ -1082,6 +1082,29 @@ button.dashboardBreadcrumbBlocked {
     margin: 0.25rem 0 0.8rem 0;
 }
 
+.dashboardPublishForm {
+    flex-direction: column;
+    align-items: stretch;
+}
+
+.dashboardPublishForm h4,
+.dashboardPublishForm p {
+    margin: 0;
+}
+
+.dashboardPublishForm textarea {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 0.5rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    font: inherit;
+}
+
+.dashboardPublishForm .dashboardConfirmButton {
+    align-self: flex-start;
+}
+
 .dashboardConfirmLabel {
     display: inline-flex;
     align-items: center;

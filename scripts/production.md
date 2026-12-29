@@ -264,6 +264,13 @@ the dashboard shows the failure, and the next save retries. Without
 dashboard says the commit author is not configured. `STEERING.md` saves
 never commit. Local and PR deployments, which leave `MMM_WORKING_REPO`
 unset, only save.
+The dashboard's "Commit all open changes" publishes the working repository
+and the game checkout that holds this manager — not the served copy, which a
+deploy resets — to `main` or a new pull request, with the same author. It
+builds the commit outside the checkout and updates the checkout only after
+GitHub has it. Files that look like secrets or databases are never included.
+The redeploy button is blocked while the working repository is off `main`,
+because this manager refuses that deploy; the page offers the switch back.
 `MMM_PRODUCTION_MANAGER` and `MMM_PRODUCTION_DEPLOYMENTS_DIR` let the
 dashboard's redeploy button run this same manager against the same state,
 logging to `production/deploy.log`, whichever source is served.

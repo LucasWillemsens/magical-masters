@@ -8,7 +8,7 @@ from django.http import HttpResponseBadRequest, HttpResponseForbidden, HttpRespo
 from django.shortcuts import redirect, render
 from django.urls import reverse
 
-from . import dashboard_data, opencode_server
+from . import dashboard_data, open_changes, opencode_server
 from .account_access import is_admin_account
 
 OVERVIEW_SESSIONS = 4
@@ -54,7 +54,7 @@ def dashboard(request):
     parked_questions = dashboard_data.parked_questions()
     for question in parked_questions:
         question["replyUrl"] = (
-            reverse("MMM:dashboard") + "?reply=" + quote(question["sessionId"]) + "#sessions"
+            reverse("MMM:sessionHistory", args=[question["sessionId"]]) + "#sessionReply"
             if question["sessionId"]
             else ""
         )
@@ -88,6 +88,7 @@ def dashboard(request):
     if prompt_error not in ("unreachable", "rejected"):
         prompt_error = ""
     failure_signals = dashboard_data.failure_signals()
+    repository_changes = open_changes.repository_changes()
     merged_pull_request = request.GET.get("merged", "")
     if not merged_pull_request.isdigit():
         merged_pull_request = ""
@@ -115,8 +116,25 @@ def dashboard(request):
         "sessions": sessions,
         "overviewSessions": sessions[:OVERVIEW_SESSIONS],
         "runningSessions": running_sessions,
-        "openChanges": dashboard_data.open_changes(),
-        "pullRequests": dashboard_data.open_pull_requests(),
+        "repositoryChanges": repository_changes,
+        "changesToPublish": any(
+            changes["available"] and changes["files"] and not changes["problem"]
+            for changes in repository_changes
+        ),
+        "publishingBlocked": open_changes.publishing_blocked(),
+        "publishReport": request.session.pop("publishReport", None),
+        "publishChangesUrl": reverse("MMM:publishChanges"),
+        "returnToMainUrl": reverse("MMM:returnToMain"),
+        "pullRequestLists": [
+            {
+                "key": key,
+                "label": repository["label"],
+                "pullRequests": dashboard_data.open_pull_requests(repository["path"]),
+            }
+            for key, repository in open_changes.repositories().items()
+        ],
+        "productionStatus": dashboard_data.production_status(),
+        "deployBlocker": open_changes.deploy_blocker(),
         "mergedPullRequest": merged_pull_request,
         "deployedProduction": request.GET.get("deployed", "") == "true",
         "parkedQuestions": parked_questions,
@@ -124,7 +142,6 @@ def dashboard(request):
         "failureSignalsClean": not any(
             group["entries"] or group["unavailable"] for group in failure_signals
         ),
-        "replySessionId": request.GET.get("reply", ""),
         "tokenUsage": server_report["tokenUsage"],
         "usageLimits": server_report["usageLimits"],
         "sessionsShowAll": show_all_sessions,
@@ -417,6 +434,61 @@ def _sent_prompt(prompt_text, session_id="", agent="", title=""):
         return "", "unreachable"
 
 
+def publishChanges(request):
+    blocked = _dashboard_gate(request)
+    if blocked:
+        return blocked
+    if request.method != "POST":
+        return redirect(reverse("MMM:dashboard"))
+    message = request.POST.get("message", "").replace("\r\n", "\n").strip()
+    destination = request.POST.get("destination", "")
+    repositories = open_changes.repositories()
+    keys = [key for key in repositories if key in request.POST.getlist("repository")]
+    problem = ""
+    if request.POST.get("confirm") != "confirmed":
+        problem = "Confirm first — nothing was committed."
+    elif not message:
+        problem = "Write a commit message — nothing was committed."
+    elif destination not in ("main", "pull-request"):
+        problem = "Choose main or a pull request — nothing was committed."
+    elif not keys:
+        problem = "Choose at least one repository — nothing was committed."
+    results = [{"label": "Open changes", "problem": problem}] if problem else []
+    for key in [] if problem else keys:
+        result = {"label": repositories[key]["label"], "problem": ""}
+        try:
+            result.update(
+                open_changes.publish(
+                    key, request.POST.get(f"fingerprint-{key}", ""), message, destination
+                )
+            )
+        except ValueError as error:
+            result["problem"] = f"Not published; every change is still in the checkout. {error}"
+        results.append(result)
+    failed = any(result["problem"] for result in results)
+    request.session["publishReport"] = {
+        "results": results,
+        "message": message if failed else "",
+        "destination": destination if failed else "",
+    }
+    return redirect(reverse("MMM:dashboard") + "#sessions")
+
+
+def returnToMain(request):
+    blocked = _dashboard_gate(request)
+    if blocked:
+        return blocked
+    if request.method != "POST":
+        return redirect(reverse("MMM:dashboard"))
+    if request.POST.get("confirm") != "confirmed":
+        return HttpResponseBadRequest("Confirm the switch first.")
+    try:
+        open_changes.return_to_main()
+    except ValueError as error:
+        return HttpResponseBadRequest(str(error))
+    return redirect(reverse("MMM:dashboard") + "#sessions")
+
+
 def mergePullRequest(request):
     blocked = _dashboard_gate(request)
     if blocked:
@@ -427,8 +499,13 @@ def mergePullRequest(request):
         return HttpResponseBadRequest(
             "Confirm the merge first — merging cannot be undone."
         )
+    repository = open_changes.repositories().get(request.POST.get("repository", ""))
+    if repository is None:
+        return HttpResponseBadRequest("The merge names no repository of this dashboard.")
     try:
-        merged_number = dashboard_data.merge_pull_request(request.POST.get("number", ""))
+        merged_number = dashboard_data.merge_pull_request(
+            repository["path"], request.POST.get("number", "")
+        )
     except ValueError as error:
         return HttpResponseBadRequest(str(error))
     return redirect(f"{reverse('MMM:dashboard')}?merged={merged_number}#sessions")
@@ -445,6 +522,8 @@ def deployProduction(request):
             "Confirm the redeploy first — it rebuilds production from main and swaps"
             " the running server."
         )
+    if open_changes.deploy_blocker():
+        return HttpResponseBadRequest(open_changes.deploy_blocker())
     try:
         dashboard_data.deploy_production()
     except ValueError as error:
