@@ -334,6 +334,20 @@ for (const form of confirmForms) {
     syncConfirmButton();
 }
 
+const gameIncluded = document.querySelector('.dashboardPublishForm input[name="repository"][value="game"]');
+
+if (gameIncluded !== null) {
+    const destinations = Array.from(document.querySelectorAll('.dashboardGameDestination'));
+    const syncDestinations = () => {
+        for (const destination of destinations) {
+            destination.querySelector('input').disabled = !gameIncluded.checked;
+            destination.title = gameIncluded.checked ? '' : 'Include the game repository first.';
+        }
+    };
+    gameIncluded.addEventListener('change', syncDestinations);
+    syncDestinations();
+}
+
 const memoryCriticForm = document.querySelector('.dashboardMemoryCriticForm');
 const memoryCriticAsk = document.querySelector('.dashboardMemoryCriticAsk');
 

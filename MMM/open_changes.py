@@ -1,20 +1,24 @@
-import fcntl
 import hashlib
-import os
 import re
-import subprocess
 import tempfile
-from contextlib import contextmanager
 from pathlib import Path
 
 from django.conf import settings
 from django.utils.timezone import localtime, now
 
 from . import dashboard_data
-
-LOCAL_TIMEOUT_SECONDS = 15
-
-NETWORK_TIMEOUT_SECONDS = 30
+from .main_publishing import (
+    NETWORK_TIMEOUT_SECONDS,
+    checked_out_branch,
+    commit_tree,
+    fetch_main,
+    git,
+    has_unfinished_operation,
+    is_ancestor,
+    publish_paths,
+    publishing_lock,
+    run,
+)
 
 SECRET_SCAN_BYTES = 1_000_000
 
@@ -31,8 +35,6 @@ SECRET_CONTENT = re.compile(
 )
 
 CONFLICT_STATES = ("DD", "AU", "UD", "UA", "DU", "AA", "UU")
-
-UNFINISHED_OPERATIONS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply")
 
 
 def repositories():
@@ -65,8 +67,10 @@ def publish(key, fingerprint, message, destination):
     checkout is left alone until GitHub has the commit, so a failure loses nothing."""
     if publishing_blocked():
         raise ValueError(publishing_blocked())
+    if key == "working" and destination != "main":
+        raise ValueError("The working repository publishes to main only.")
     repo = repositories()[key]["path"]
-    with _publishing_lock(repo), tempfile.TemporaryDirectory() as scratch:
+    with publishing_lock(repo), tempfile.TemporaryDirectory() as scratch:
         changes = _changes(repo)
         if changes is None:
             raise ValueError("git cannot answer in this checkout.")
@@ -76,33 +80,48 @@ def publish(key, fingerprint, message, destination):
             raise ValueError("There are no open changes to commit.")
         if changes["fingerprint"] != fingerprint:
             raise ValueError("The list of open changes is different now — review it and send again.")
+        if key == "working" and changes["branch"] != "main":
+            published = publish_paths(repo, [change["path"] for change in changes["files"]], message, partially=True)
+            text = (
+                f"Committed {published['commit'][:7]} to main on GitHub; the files stay in this checkout."
+                if published["commit"]
+                else "GitHub's main already has these changes."
+            )
+            if published["differing"]:
+                text += (
+                    " Left as open changes, because their version on this branch differs from main's: "
+                    + ", ".join(published["differing"]) + "."
+                )
+            if published["unrecorded"]:
+                text += f" This checkout could not record the commit, so the files are still open changes: {published['unrecorded']}"
+            return {"text": text, "url": ""}
         index = {"GIT_INDEX_FILE": str(Path(scratch) / "index")}
-        head = _git(repo, "rev-parse", "HEAD")
-        _git(repo, "read-tree", "HEAD", environment=index)
-        _git(repo, "update-index", "-q", "--refresh", environment=index, accepted=(0, 1))
-        _git(
+        head = git(repo, "rev-parse", "HEAD")
+        git(repo, "read-tree", "HEAD", environment=index)
+        git(repo, "update-index", "-q", "--refresh", environment=index, accepted=(0, 1))
+        git(
             repo, "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul",
             environment={**index, "GIT_LITERAL_PATHSPECS": "1"},
             stdin="\0".join(change["path"] for change in changes["files"]),
         )
-        changed_tree = _git(repo, "write-tree", environment=index)
-        commit = _commit_tree(repo, changed_tree, head, message)
+        changed_tree = git(repo, "write-tree", environment=index)
+        commit = commit_tree(repo, changed_tree, head, message)
 
-        _git(repo, "fetch", "--quiet", "origin", "+refs/heads/main:refs/remotes/origin/main", timeout=NETWORK_TIMEOUT_SECONDS)
-        remote_main = _git(repo, "rev-parse", "refs/remotes/origin/main")
+        fetch_main(repo)
+        remote_main = git(repo, "rev-parse", "refs/remotes/origin/main")
         updates_checkout = destination == "main" and changes["branch"] == "main"
-        if updates_checkout and _is_ancestor(repo, remote_main, head):
+        if updates_checkout and is_ancestor(repo, remote_main, head):
             published = commit
-        elif updates_checkout and not _is_ancestor(repo, head, remote_main):
+        elif updates_checkout and not is_ancestor(repo, head, remote_main):
             raise ValueError(
-                "This checkout's main and GitHub's main both have commits the other lacks —"
-                " open a pull request instead."
+                "This checkout's main and GitHub's main both have commits the other lacks — "
+                + ("bring it up to date with GitHub first." if key == "working" else "open a pull request instead.")
             )
         else:
             published = _replayed_on(repo, remote_main, head, commit, message)
 
         if destination == "main":
-            _git(repo, "push", "--quiet", "origin", f"{published}:refs/heads/main", timeout=NETWORK_TIMEOUT_SECONDS)
+            git(repo, "push", "--quiet", "origin", f"{published}:refs/heads/main", timeout=NETWORK_TIMEOUT_SECONDS)
             url, text = "", f"Committed {published[:7]} to main on GitHub."
         else:
             url = _open_pull_request(repo, published, message)
@@ -110,37 +129,24 @@ def publish(key, fingerprint, message, destination):
 
         new_head = published if updates_checkout else head
         try:
-            if _git(repo, "rev-parse", "HEAD") != head or _branch(repo) != changes["branch"]:
+            if git(repo, "rev-parse", "HEAD") != head or checked_out_branch(repo) != changes["branch"]:
                 raise ValueError("another commit or branch switch happened meanwhile")
-            if _git(repo, "rev-parse", f"{new_head}^{{tree}}") != changed_tree:
-                _git(repo, "read-tree", "-m", "-u", changed_tree, new_head, environment=index)
+            if git(repo, "rev-parse", f"{new_head}^{{tree}}") != changed_tree:
+                git(repo, "read-tree", "-m", "-u", changed_tree, new_head, environment=index)
             if new_head != head:
-                _git(repo, "update-ref", "-m", "dashboard: publish open changes", "HEAD", new_head, head)
-            _git(repo, "reset", "--quiet")
+                git(repo, "update-ref", "-m", "dashboard: publish open changes", "HEAD", new_head, head)
+            git(repo, "reset", "--quiet")
         except ValueError as problem:
             text += f" The files are also still open changes in this checkout: {problem}"
     return {"text": text, "url": url}
 
 
-def deploy_blocker():
-    branch = _branch(dashboard_data.working_repo())
-    if branch == "main":
-        return ""
-    return (
-        f"The working repository is on {branch or 'no branch'}, not main —"
-        " the deploy refuses until it is back on main."
-    )
-
-
 def _changes(repo):
     try:
-        status = _git(repo, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all")
-        branch = _branch(repo)
-        unpushed = int(_git(repo, "rev-list", "--count", "HEAD", "--not", "--remotes=origin"))
-        unfinished = any(
-            (Path(repo) / _git(repo, "rev-parse", "--git-path", name)).exists()
-            for name in UNFINISHED_OPERATIONS
-        )
+        status = git(repo, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all")
+        branch = checked_out_branch(repo)
+        unpushed = int(git(repo, "rev-list", "--count", "HEAD", "--not", "--remotes=origin"))
+        unfinished = has_unfinished_operation(repo)
     except ValueError:
         return None
     files, withheld, problem = [], [], ""
@@ -172,30 +178,26 @@ def _is_withheld(path, relative_path):
         return SECRET_CONTENT.search(content.read(SECRET_SCAN_BYTES)) is not None
 
 
-def _commit_tree(repo, tree, parent, message):
-    return _git(repo, "commit-tree", tree, "-p", parent, "-F", "-", stdin=message + "\n")
-
-
 def _replayed_on(repo, remote_main, head, commit, message):
     try:
-        tree = _git(repo, "merge-tree", "--write-tree", "--no-messages", f"--merge-base={head}", remote_main, commit)
+        tree = git(repo, "merge-tree", "--write-tree", "--no-messages", f"--merge-base={head}", remote_main, commit)
     except ValueError:
         raise ValueError(
             "These changes do not fit on GitHub's main without conflicts, usually because they"
             " build on commits main lacks. Merge those first, or ask an agent to resolve it."
         )
-    if tree == _git(repo, "rev-parse", f"{remote_main}^{{tree}}"):
+    if tree == git(repo, "rev-parse", f"{remote_main}^{{tree}}"):
         raise ValueError("GitHub's main already contains these changes.")
-    return _commit_tree(repo, tree, remote_main, message)
+    return commit_tree(repo, tree, remote_main, message)
 
 
 def _open_pull_request(repo, commit, message):
     title, _, body = message.partition("\n")
     slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:40].strip("-")
     branch = f"dashboard/{localtime(now()):%Y%m%d-%H%M%S}-{slug or 'changes'}"
-    _git(repo, "push", "--quiet", "origin", f"{commit}:refs/heads/{branch}", timeout=NETWORK_TIMEOUT_SECONDS)
+    git(repo, "push", "--quiet", "origin", f"{commit}:refs/heads/{branch}", timeout=NETWORK_TIMEOUT_SECONDS)
     try:
-        return _run(
+        return run(
             repo,
             [
                 dashboard_data.gh_executable(), "pr", "create", "--base", "main", "--head", branch,
@@ -205,55 +207,8 @@ def _open_pull_request(repo, commit, message):
         ).split()[-1]
     except (ValueError, IndexError) as problem:
         try:
-            _git(repo, "push", "--quiet", "origin", "--delete", branch, timeout=NETWORK_TIMEOUT_SECONDS)
+            git(repo, "push", "--quiet", "origin", "--delete", branch, timeout=NETWORK_TIMEOUT_SECONDS)
             leftover = ""
         except ValueError:
             leftover = f" The branch {branch} is still on GitHub."
         raise ValueError(f"The pull request could not be opened: {problem}{leftover}")
-
-
-@contextmanager
-def _publishing_lock(repo):
-    with open(Path(repo) / _git(repo, "rev-parse", "--git-path", "mmm-dashboard-publish.lock"), "w") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise ValueError("Another publish is still running for this checkout.")
-        yield
-
-
-def _branch(repo):
-    try:
-        return _git(repo, "symbolic-ref", "--quiet", "--short", "HEAD")
-    except ValueError:
-        return ""
-
-
-def _is_ancestor(repo, ancestor, descendant):
-    return _git(repo, "rev-list", "--count", ancestor, f"^{descendant}") == "0"
-
-
-def _git(repo, *arguments, **options):
-    return _run(repo, ["git", *arguments], **options)
-
-
-def _run(repo, command, environment=None, stdin="", timeout=LOCAL_TIMEOUT_SECONDS, accepted=(0,)):
-    try:
-        completed = subprocess.run(
-            command,
-            cwd=repo,
-            env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **(environment or {})},
-            input=stdin,
-            capture_output=True,
-            text=True,
-            errors="surrogateescape",
-            timeout=timeout,
-        )
-    except subprocess.TimeoutExpired:
-        raise ValueError(f"{' '.join(command[:2])} did not finish in {timeout} seconds — check GitHub before retrying.")
-    except OSError as error:
-        raise ValueError(str(error))
-    if completed.returncode not in accepted:
-        problem = (completed.stderr or completed.stdout).strip()[-600:]
-        raise ValueError(f"{' '.join(command[:2])} failed: {problem}")
-    return completed.stdout.rstrip("\n")

@@ -23,8 +23,7 @@ the manager runs from (`scripts/production.py`'s own repository); its
 The manager never writes its own checkout or the working repository and
 never touches their `db.sqlite3`: every gate and the server itself run from
 the isolated checkout under `production/repo/` against
-`production/db.sqlite3`. Beyond resolving its `origin` remote and checking
-the working repository's branch, the only thing the manager reads from its
+`production/db.sqlite3`. Beyond resolving its `origin` remote, the only thing the manager reads from its
 checkout is the downloaded-art directory it copies into the static tree. The served orchestration
 dashboard reaches further, by design: the deployment environment carries
 the working repository's path (`MMM_WORKING_REPO`), so the dashboard reads
@@ -51,10 +50,8 @@ remote and skips the rebuild when that head is already deployed and
 serving, unless `--force` is passed. A recorded-but-dead server with an
 unchanged head is rebuilt rather than skipped.
 
-`deploy` refuses to start — nothing built, state untouched — when the
-working repository (`MMM_WORKING_REPO`, below) exists but is not checked
-out on `main`: the served dashboard commits and pushes there, and those
-pushes must never land on an unmerged PR branch.
+The working repository's branch does not matter to `deploy`: the served
+dashboard pushes only to GitHub's `main`, whatever branch that checkout is on.
 
 ## Host: the paintedpillars.com VPS
 
@@ -81,8 +78,8 @@ Layout under the MMM root:
   source is served (database, `env.json`, static tree, state, logs), and its
   `assets/downloaded/` holds the extra static art.
 - `authentic-software-engineering-platform/` — the scaffolding checkout,
-  on `main`: the dashboard's working repository (`MMM_WORKING_REPO`), which
-  its saves commit to and push from, and the OpenCode server's working
+  normally on `main`: the dashboard's working repository
+  (`MMM_WORKING_REPO`), which its saves commit to and push from, and the OpenCode server's working
   directory.
 - `venv/` — the Python environment (`requirements.txt`, Playwright
   included; Chromium cached under `~/.cache/ms-playwright`) that runs both
@@ -253,24 +250,31 @@ dashboards fall back to their own default (`mysite/settings.py`).
 
 Because the manager sets `MMM_WORKING_REPO`, every production dashboard
 save that changes a file git does not ignore in the working repository
-becomes one commit naming the edit, then `git pull --rebase` and `git push`
-of its branch. The commit's author is `dashboard_git_author` from
+becomes one commit naming the edit on GitHub's `main`. On `main` that is a
+commit, `git pull --rebase` and a push of `main`. On another branch, or
+detached, the dashboard commits only the saved paths onto GitHub's `main`,
+then records them on the checked-out branch without pushing it, and
+fast-forwards the local `main`. A path whose committed version there differs
+from GitHub's `main` is not published: the edit stays an open change and the
+dashboard names it. The commit's author is `dashboard_git_author` from
 `production/env.json` (`"Name <email>"`, passed as
 `MMM_DASHBOARD_GIT_AUTHOR`); the committer is the host's git identity, so
 a commit authored by the user and committed by the host identity is the
-user's own dashboard edit. A failed pull or push keeps the commit local,
-the dashboard shows the failure, and the next save retries. Without
+user's own dashboard edit. A failed pull or push shows on the dashboard: on
+`main` the commit stays local and the next save retries; on another branch
+the edit stays an open change until it is saved again or committed with
+"Commit all open changes". Without
 `dashboard_git_author` the saves are written but not committed, and the
 dashboard says the commit author is not configured. `STEERING.md` saves
 never commit. Local and PR deployments, which leave `MMM_WORKING_REPO`
 unset, only save.
 The dashboard's "Commit all open changes" publishes the working repository
 and the game checkout that holds this manager — not the served copy, which a
-deploy resets — to `main` or a new pull request, authored by the host's git identity. It
+deploy resets — authored by the host's git identity: the game to `main` or a
+new pull request, the working repository only to `main`. It
 builds the commit outside the checkout and updates the checkout only after
-GitHub has it. Files that look like secrets or databases are never included.
-The redeploy button is blocked while the working repository is off `main`,
-because this manager refuses that deploy; the page says so.
+GitHub has it. Off `main` the working repository's files follow the same rules
+as a save, and files that differ from `main` are left open and named. Files that look like secrets or databases are never included.
 `MMM_PRODUCTION_MANAGER` and `MMM_PRODUCTION_DEPLOYMENTS_DIR` let the
 dashboard's redeploy button run this same manager against the same state,
 logging to `production/deploy.log`, whichever source is served.

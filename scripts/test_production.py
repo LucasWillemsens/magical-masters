@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -225,9 +226,7 @@ class ManagerHarness(TemporaryDeploymentDirectory):
         self.stopped = []
         self.manager.origin_url = lambda source: f"git@github.com:LucasWillemsens/{source}.git"
         self.manager.main_head_sha = lambda url: self.head_sha
-        self.working_repository_branch = "main"
         self.manager.working_repository = lambda: self.deployment_root
-        self.manager.checked_out_branch = lambda repository: self.working_repository_branch
         self.manager.run_command = self.run_command
         self.manager.start_server = self.record_start
         self.manager.stop_server = self.record_stop
@@ -275,6 +274,9 @@ class ManagerHarness(TemporaryDeploymentDirectory):
 
 class DeployFlowTests(ManagerHarness):
     def test_a_first_deploy_clones_gates_collects_and_starts_gunicorn(self):
+        subprocess.run(
+            ("git", "init", "--quiet", "-b", "some-pr-branch", str(self.deployment_root)), check=True
+        )
         exit_status = self.manager.main(["deploy"])
         state = self.manager.load_state()
         entry = state["deployment"]
@@ -444,16 +446,6 @@ class DeployFlowTests(ManagerHarness):
         self.assertEqual(self.manager.main(["deploy", "--source", "megans"]), 0)
         self.assertEqual(self.manager.load_state()["deployment"]["source"], "megans")
         self.assertEqual(len(self.started), 3)
-
-    def test_a_working_repository_off_main_refuses_the_deploy(self):
-        self.working_repository_branch = "some-pr-branch"
-        error_output = io.StringIO()
-        with contextlib.redirect_stderr(error_output):
-            exit_status = self.manager.main(["deploy"])
-        self.assertEqual(exit_status, 1)
-        self.assertIn("is not checked out on main", error_output.getvalue())
-        self.assertEqual(self.started, [])
-        self.assertFalse(self.manager.production_state_path().exists())
 
     def test_a_failing_gate_aborts_and_leaves_the_running_server_untouched(self):
         self.manager.save_state({"deployment": self.ready_entry(sha="0000000000000000")})

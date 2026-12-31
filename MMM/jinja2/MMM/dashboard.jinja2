@@ -377,10 +377,23 @@
                         </li>
                         {% endfor %}
                     </ul>
+                    {% if changes.key == 'working' %}
+                    <input type="hidden" name="destination-working" value="main">
+                    {% if changes.branch != 'main' %}
+                    <p class="dashboardEmpty">These files go straight to GitHub's main and stay in this checkout; its own {{ changes.branch or 'detached' }} commits are not included. A file whose committed version here differs from main's stays an open change.</p>
+                    {% else %}
+                    <p class="dashboardEmpty">These files go straight to GitHub's main.{% if changes.unpushed %} That also pushes the unpushed commits.{% endif %}</p>
+                    {% endif %}
+                    {% else %}
                     {% if changes.branch != 'main' %}
                     <p class="dashboardEmpty">Published files leave this checkout until it has the merged main; its own {{ changes.branch or 'detached' }} commits are not included.</p>
                     {% else %}
                     <p class="dashboardEmpty">With a pull request, the files leave this checkout until it has the merged main.{% if changes.unpushed %} Pushing to main also pushes the unpushed commits; a pull request leaves them out.{% endif %}</p>
+                    {% endif %}
+                    {% if not changes.problem %}
+                    <label class="dashboardConfirmLabel dashboardGameDestination"><input type="radio" name="destination-game" value="pull-request" required{% if publishReport and publishReport.gameDestination == 'pull-request' %} checked{% endif %}> Open a pull request</label>
+                    <label class="dashboardConfirmLabel dashboardGameDestination"><input type="radio" name="destination-game" value="main" required{% if publishReport and publishReport.gameDestination == 'main' %} checked{% endif %}> Push straight to main</label>
+                    {% endif %}
                     {% endif %}
                     {% elif not changes.withheld %}
                     <p class="dashboardEmpty">The repository has no open changes.</p>
@@ -392,8 +405,6 @@
                     {% endfor %}
                     {% if changesToPublish %}
                     <textarea name="message" rows="3" required aria-label="Commit message" placeholder="Commit message; its first line is the pull request's title">{{ publishReport.message if publishReport }}</textarea>
-                    <label class="dashboardConfirmLabel"><input type="radio" name="destination" value="pull-request" required{% if publishReport and publishReport.destination == 'pull-request' %} checked{% endif %}> Open a pull request</label>
-                    <label class="dashboardConfirmLabel"><input type="radio" name="destination" value="main" required{% if publishReport and publishReport.destination == 'main' %} checked{% endif %}> Push straight to main</label>
                     {% if publishingBlocked %}
                     <button type="submit" class="dashboardConfirmButton" disabled title="{{ publishingBlocked }}">Commit all open changes</button>
                     {% else %}
@@ -620,10 +631,6 @@
         <p class="dashboardProductionStatus">{{ productionStatus.status }} · {{ productionStatus.commit }}{% if productionStatus.builtAt %} · last built {{ printDayStamp(productionStatus.builtAt) }}{% endif %}</p>
         {% if productionStatus.failure %}<p class="dashboardErrorNote">The last deploy failed: {{ productionStatus.failure }}</p>{% endif %}
         {% endif %}
-        {% if deployBlocker %}
-        <p class="dashboardErrorNote">{{ deployBlocker }}</p>
-        <button type="button" class="dashboardConfirmButton" disabled title="{{ deployBlocker }}">Redeploy to prod</button>
-        {% else %}
         <form method="post" class="dashboardConfirmForm dashboardRedeployForm" action="{{ deployProductionUrl }}">
             {{ csrf_input }}
             <label class="dashboardConfirmLabel">
@@ -632,7 +639,6 @@
             </label>
             <button type="submit" class="dashboardConfirmButton" disabled title="Check the confirmation first — the deploy rebuilds production from main and swaps the server.">Redeploy to prod</button>
         </form>
-        {% endif %}
     </section>
 
     <script type="application/json" id="dashboardEntryDetails">{{ entryDetailsJson|safe }}</script>

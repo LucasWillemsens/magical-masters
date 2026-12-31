@@ -144,11 +144,6 @@ def working_repository():
     return SCAFFOLDING_REPO
 
 
-def checked_out_branch(repository):
-    exit_status, output = run_command(("git", "symbolic-ref", "--short", "HEAD"), cwd=repository)
-    return None if exit_status else output.strip()
-
-
 def main_head_sha(url):
     exit_status, output = run_command(
         ("git", "ls-remote", url, f"refs/heads/{PRODUCTION_BRANCH}"), cwd=REPO_ROOT
@@ -361,12 +356,6 @@ def deploy_production(state, source, url, head_sha):
 
 
 def deploy_command(force, source):
-    working_repo = working_repository()
-    if working_repo.is_dir() and checked_out_branch(working_repo) != "main":
-        raise RuntimeError(
-            f"the working repository {working_repo} is not checked out on main; "
-            "the served dashboard would push to that branch"
-        )
     with deploy_lock():
         state = load_state()
         entry = state.get("deployment") or new_deployment_entry()

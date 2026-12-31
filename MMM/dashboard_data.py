@@ -14,6 +14,8 @@ from pathlib import Path
 from django.conf import settings
 from django.utils.timezone import localtime, now
 
+from . import main_publishing
+
 SESSION_LISTING_HOURS = 24
 
 SESSION_LINK_DAYS = 7
@@ -112,18 +114,40 @@ DASHBOARD_GIT_TIMEOUT_SECONDS = 60
 
 
 def commit_dashboard_edit(message, paths):
-    """Commits the saved paths that git does not ignore and pushes; a failed push stays local and is recorded."""
+    """Commits the saved paths that git does not ignore and gets them onto GitHub's main; a failure is kept as a notice."""
     if not settings.DASHBOARD_GIT_COMMITS or not settings.DASHBOARD_GIT_AUTHOR:
         return
     repo = working_repo().resolve()
     relative_paths = [Path(path).resolve().relative_to(repo).as_posix() for path in paths]
-    failure_file = repo / _git(repo, "rev-parse", "--git-path", DASHBOARD_PUSH_FAILURE_FILE).stdout.strip()
     ignored = _git(repo, "check-ignore", "--", *relative_paths, check=False).stdout.splitlines()
+    saved_paths = [path for path in relative_paths if path not in ignored]
+    try:
+        with main_publishing.publishing_lock(repo):
+            if main_publishing.checked_out_branch(repo) == "main":
+                _commit_and_push_main(repo, message, saved_paths)
+                return
+            published = main_publishing.publish_paths(repo, saved_paths, message, settings.DASHBOARD_GIT_AUTHOR)
+    except ValueError as problem:
+        main_publishing.keep_notice(
+            repo,
+            saved_paths,
+            "Dashboard edits are not pushed — the edit stays an open change in the working checkout;"
+            f" save it again to retry. {problem}",
+        )
+        return
+    if published["unrecorded"]:
+        main_publishing.keep_notice(
+            repo,
+            saved_paths,
+            f"GitHub has the save of {', '.join(saved_paths)}, but this checkout could not record it:"
+            f" {published['unrecorded']}.",
+        )
+
+
+def _commit_and_push_main(repo, message, relative_paths):
+    failure_file = repo / _git(repo, "rev-parse", "--git-path", DASHBOARD_PUSH_FAILURE_FILE).stdout.strip()
     committed_paths = [
-        path
-        for path in relative_paths
-        if path not in ignored
-        and ((repo / path).exists() or _git(repo, "ls-files", "--", path).stdout)
+        path for path in relative_paths if (repo / path).exists() or _git(repo, "ls-files", "--", path).stdout
     ]
     try:
         if committed_paths:
@@ -142,7 +166,7 @@ def commit_dashboard_edit(message, paths):
             _git(repo, "rebase", "--abort", check=False)
         failure_file.write_text(f"git pull --rebase failed: {pull.stderr.strip()}")
         return
-    push = _git(repo, "push", "--quiet", check=False)
+    push = _git(repo, "push", "--quiet", "origin", "refs/heads/main:refs/heads/main", check=False)
     if push.returncode:
         failure_file.write_text(f"git push failed: {push.stderr.strip()}")
         return
@@ -160,13 +184,14 @@ def dashboard_commit_problem():
     repo = working_repo()
     try:
         failure_file = repo / _git(repo, "rev-parse", "--git-path", DASHBOARD_PUSH_FAILURE_FILE).stdout.strip()
-    except (OSError, subprocess.SubprocessError) as error:
+        unpublished = main_publishing.notices(repo)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         return f"git cannot answer in the working checkout: {error}"
     if not failure_file.is_file():
-        return ""
+        return unpublished
     return (
         "Dashboard edits are not pushed — committed edits stay local and the next save retries. "
-        + failure_file.read_text()
+        + f"{failure_file.read_text()} {unpublished}".strip()
     )
 
 

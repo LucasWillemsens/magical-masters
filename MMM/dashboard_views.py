@@ -133,7 +133,6 @@ def dashboard(request):
             for key, repository in open_changes.repositories().items()
         ],
         "productionStatus": dashboard_data.production_status(),
-        "deployBlocker": open_changes.deploy_blocker(),
         "mergedPullRequest": merged_pull_request,
         "deployedProduction": request.GET.get("deployed", "") == "true",
         "parkedQuestions": parked_questions,
@@ -440,25 +439,25 @@ def publishChanges(request):
     if request.method != "POST":
         return redirect(reverse("MMM:dashboard"))
     message = request.POST.get("message", "").replace("\r\n", "\n").strip()
-    destination = request.POST.get("destination", "")
     repositories = open_changes.repositories()
     keys = [key for key in repositories if key in request.POST.getlist("repository")]
+    destinations = {key: request.POST.get(f"destination-{key}", "") for key in repositories}
     problem = ""
     if request.POST.get("confirm") != "confirmed":
         problem = "Confirm first — nothing was committed."
     elif not message:
         problem = "Write a commit message — nothing was committed."
-    elif destination not in ("main", "pull-request"):
-        problem = "Choose main or a pull request — nothing was committed."
     elif not keys:
         problem = "Choose at least one repository — nothing was committed."
+    elif any(destinations[key] not in ("main", "pull-request") for key in keys):
+        problem = "Choose main or a pull request — nothing was committed."
     results = [{"label": "Open changes", "problem": problem}] if problem else []
     for key in [] if problem else keys:
         result = {"label": repositories[key]["label"], "problem": ""}
         try:
             result.update(
                 open_changes.publish(
-                    key, request.POST.get(f"fingerprint-{key}", ""), message, destination
+                    key, request.POST.get(f"fingerprint-{key}", ""), message, destinations[key]
                 )
             )
         except ValueError as error:
@@ -468,7 +467,7 @@ def publishChanges(request):
     request.session["publishReport"] = {
         "results": results,
         "message": message if failed else "",
-        "destination": destination if failed else "",
+        "gameDestination": destinations["game"] if failed else "",
     }
     return redirect(reverse("MMM:dashboard") + "#sessions")
 
@@ -506,8 +505,6 @@ def deployProduction(request):
             "Confirm the redeploy first — it rebuilds production from main and swaps"
             " the running server."
         )
-    if open_changes.deploy_blocker():
-        return HttpResponseBadRequest(open_changes.deploy_blocker())
     try:
         dashboard_data.deploy_production()
     except ValueError as error:

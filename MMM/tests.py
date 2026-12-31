@@ -18312,8 +18312,8 @@ const assert = (condition, message) => {
 };
 
 const pageConfirmForms = document.querySelectorAll('.dashboardConfirmForm');
-assert(pageConfirmForms.length === 3,
-    'the two open pull requests and the redeploy render one confirm form each:'
+assert(pageConfirmForms.length === 4,
+    'the open changes, the two open pull requests and the redeploy render one confirm form each:'
         + ' ' + pageConfirmForms.length);
 const formPostingTo = (url) => pageConfirmForms.find((form) => form.getAttribute('action') === url);
 const mergeForm = formPostingTo(HARNESS_MERGE_URL);
@@ -23006,7 +23006,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         **{f"fingerprint-{key}": fields[f"fingerprint-{key}"] for key in keys},
                         "repository": keys,
                         "message": "Probe publish\n\nIts reason.",
-                        "destination": destination,
+                        **{f"destination-{key}": destination for key in keys},
                         "confirm": "confirmed",
                     },
                     follow=True,
@@ -23043,7 +23043,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 (scratch / "gh-fails").touch()
                 refused = publish("pull-request", "game")
                 self.assertContains(refused, "probe gh refusal")
-                self.assertContains(refused, "leave this checkout until it has the merged main", count=2)
+                self.assertContains(refused, "leave this checkout until it has the merged main", count=1)
                 self.assertContains(refused, "Its reason.", msg_prefix="A failure keeps the typed message.")
                 self.assertEqual(git(game, "status", "--porcelain").count("\n"), 3)
                 self.assertEqual(git(scratch / "game.git", "branch", "--list", "dashboard/*"), "")
@@ -23066,6 +23066,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 git(scratch / "elsewhere", "add", ".")
                 git(scratch / "elsewhere", "commit", "--quiet", "-m", "Merged on GitHub")
                 git(scratch / "elsewhere", "push", "--quiet")
+                self.assertContains(publish("pull-request", "working"), "publishes to main only")
                 self.assertContains(publish("main", "working"), "to main on GitHub")
                 self.assertEqual(
                     files_on("working", "main"), [".gitignore", "elsewhere.md", "kept.md", "new file.md"]
@@ -23087,12 +23088,27 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 self.assertIn("game pr merge 7", gh_log.read_text())
 
                 git(working, "switch", "--quiet", "-c", "agent-branch")
+                (working / "kept.md").write_text("Agent version\n")
+                git(working, "commit", "--quiet", "-am", "Unpushed agent commit")
+                (working / "kept.md").write_text("Agent version, edited\n")
+                (working / "new file.md").write_text("Newer\n")
+                partly = publish("main", "working")
+                self.assertContains(partly, "differs from main&#39;s: kept.md.")
+                self.assertEqual(git(working, "status", "--porcelain").splitlines(), ["M kept.md", "?? .env"])
+                self.assertEqual(git(scratch / "working.git", "show", "main:new file.md"), "Newer")
+                self.assertEqual(git(scratch / "working.git", "show", "main:kept.md"), "After")
                 self.assertEqual(
-                    self.client.post(
-                        reverse("MMM:deployProduction"), {"confirm": "confirmed"}
-                    ).status_code,
-                    400,
+                    git(scratch / "working.git", "for-each-ref", "--format=%(refname)"), "refs/heads/main"
                 )
+                with mock.patch.object(
+                    dashboard_data, "production_deploy_command", return_value=[sys.executable, "-c", ""]
+                ), mock.patch.object(dashboard_data, "production_directory", return_value=scratch / "production"):
+                    self.assertContains(
+                        self.client.post(
+                            reverse("MMM:deployProduction"), {"confirm": "confirmed"}, follow=True
+                        ),
+                        "Production redeploy started",
+                    )
 
     def test_the_operational_page_leads_with_open_changes_and_merges_a_pull_request(self):
         dashboard_url = reverse("MMM:dashboard")
@@ -24672,6 +24688,62 @@ class HostedDashboardCommitEndToEndTests(TestCase):
                 )
                 self.assertEqual(git(remote, "show", f"main:{goal_path}"), "Goal A, back online.")
                 self.assertNotIn("Dashboard edits are not pushed", dashboard_page())
+
+                def save(path, content):
+                    self.client.post(reverse("MMM:saveFile"), {"path": path, "content": content})
+
+                listing_path = "roadmap/description.txt"
+                goal_b_path = "roadmap/goal-a/goal-b/description.txt"
+                git(working_repo, "switch", "--quiet", "-c", "agent-branch")
+                (working_repo / goal_b_path).write_text("Goal B, unmerged agent plan.\n")
+                git(working_repo, "commit", "--quiet", "-am", "Unmerged agent commit")
+                (working_repo / "staged.md").write_text("Staged by an agent\n")
+                git(working_repo, "add", "staged.md")
+                (working_repo / listing_path).write_text("Areas, edited by an agent.\n\n- [ ] goal-a\n")
+                agents_changes = f"M {listing_path}\nA  staged.md"
+                self.assertEqual(git(working_repo, "status", "--porcelain"), agents_changes)
+
+                for content in ("Goal A, off main.", "Goal A, off main again."):
+                    save(goal_path, content + "\n")
+                    self.assertEqual(git(remote, "show", f"main:{goal_path}"), content)
+                    self.assertEqual(remote_head(), f"{user_author}|AuthenticXP|Dashboard: edit {goal_path}")
+                    self.assertEqual(git(working_repo, "status", "--porcelain"), agents_changes)
+                    self.assertNotIn("Dashboard edits are not pushed", dashboard_page())
+                self.assertEqual(git(remote, "for-each-ref", "--format=%(refname)"), "refs/heads/main")
+                self.assertNotIn("agent", git(remote, "log", "--format=%s", "main"))
+                self.assertEqual(git(working_repo, "rev-parse", "main"), git(remote, "rev-parse", "main"))
+
+                self.client.post(reverse("MMM:createGoal"), {"parent": "roadmap/goal-a", "name": "goal-c"})
+                self.assertIn("- [ ] goal-c", git(remote, "show", f"main:{goal_path}"))
+                self.client.post(reverse("MMM:deleteGoals"), {"paths": "roadmap/goal-a/goal-c"})
+                self.assertNotIn("goal-c", git(remote, "ls-tree", "-r", "--name-only", "main"))
+
+                index_lock = working_repo / ".git" / "index.lock"
+                index_lock.touch()
+                save(goal_path, "Goal A, unrecorded.\n")
+                index_lock.unlink()
+                self.assertEqual(git(remote, "show", f"main:{goal_path}"), "Goal A, unrecorded.")
+                self.assertIn("this checkout could not record it", dashboard_page())
+                save(goal_path, "Goal A, recorded.\n")
+                self.assertEqual(git(remote, "show", f"main:{goal_path}"), "Goal A, recorded.")
+                self.assertNotIn("this checkout could not record it", dashboard_page())
+
+                pushed = git(remote, "rev-parse", "main")
+                save(goal_b_path, "Goal B, edited on the dashboard.\n")
+                self.assertEqual(git(remote, "rev-parse", "main"), pushed)
+                self.assertEqual(
+                    (working_repo / goal_b_path).read_text(), "Goal B, edited on the dashboard.\n"
+                )
+                self.assertIn(f"{goal_b_path}: the version committed on agent-branch differs", dashboard_page())
+                save(goal_path, "Goal A, after the held edit.\n")
+                self.assertIn(f"{goal_b_path}: the version committed on agent-branch differs", dashboard_page())
+                git(working_repo, "restore", goal_b_path)
+                self.assertNotIn("Dashboard edits are not pushed", dashboard_page())
+
+                git(working_repo, "switch", "--quiet", "main")
+                self.assertEqual((working_repo / goal_path).read_text(), "Goal A, after the held edit.\n")
+                self.assertEqual(git(working_repo, "status", "--porcelain"), agents_changes)
+                self.assertIn("Goal A, after the held edit.", dashboard_page())
 
                 local_head = git(working_repo, "rev-parse", "HEAD")
                 with override_settings(DASHBOARD_GIT_AUTHOR=""):
