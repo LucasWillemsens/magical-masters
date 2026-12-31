@@ -121,27 +121,31 @@ def commit_dashboard_edit(message, paths):
     relative_paths = [Path(path).resolve().relative_to(repo).as_posix() for path in paths]
     ignored = _git(repo, "check-ignore", "--", *relative_paths, check=False).stdout.splitlines()
     saved_paths = [path for path in relative_paths if path not in ignored]
+    unpushed = (
+        "Dashboard edits are not pushed — the edit stays an open change in the working checkout;"
+        " save it again to retry."
+    )
     try:
         with main_publishing.publishing_lock(repo):
             if main_publishing.checked_out_branch(repo) == "main":
                 _commit_and_push_main(repo, message, saved_paths)
                 return
-            published = main_publishing.publish_paths(repo, saved_paths, message, settings.DASHBOARD_GIT_AUTHOR)
+            try:
+                published = main_publishing.publish_paths(
+                    repo, saved_paths, message, settings.DASHBOARD_GIT_AUTHOR
+                )
+            except ValueError as problem:
+                main_publishing.keep_notice(repo, saved_paths, f"{unpushed} {problem}")
+                return
+            if published["unrecorded"]:
+                main_publishing.keep_notice(
+                    repo,
+                    saved_paths,
+                    f"GitHub has the save of {', '.join(saved_paths)}, but this checkout could not record it:"
+                    f" {published['unrecorded']}.",
+                )
     except ValueError as problem:
-        main_publishing.keep_notice(
-            repo,
-            saved_paths,
-            "Dashboard edits are not pushed — the edit stays an open change in the working checkout;"
-            f" save it again to retry. {problem}",
-        )
-        return
-    if published["unrecorded"]:
-        main_publishing.keep_notice(
-            repo,
-            saved_paths,
-            f"GitHub has the save of {', '.join(saved_paths)}, but this checkout could not record it:"
-            f" {published['unrecorded']}.",
-        )
+        main_publishing.keep_notice(repo, saved_paths, f"{unpushed} {problem}")
 
 
 def _commit_and_push_main(repo, message, relative_paths):

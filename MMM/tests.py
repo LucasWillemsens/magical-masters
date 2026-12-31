@@ -39,6 +39,7 @@ from . import battle_rules
 from . import board_presentation
 from . import play_cookies
 from . import dashboard_data
+from . import main_publishing
 from . import open_changes
 from . import opencode_server
 from . import api_docs
@@ -24724,6 +24725,27 @@ class HostedDashboardCommitEndToEndTests(TestCase):
                 index_lock.unlink()
                 self.assertEqual(git(remote, "show", f"main:{goal_path}"), "Goal A, unrecorded.")
                 self.assertIn("this checkout could not record it", dashboard_page())
+
+                build_commit = main_publishing.commit_tree
+
+                def commit_overtaken_by_an_agent(repo, tree, parent, *arguments):
+                    if parent == git(working_repo, "rev-parse", "HEAD"):
+                        (working_repo / goal_path).write_text("Goal A, committed by an agent.\n")
+                        git(working_repo, "commit", "--quiet", "-m", "Agent overtakes", "--", goal_path)
+                        (working_repo / goal_path).write_text("Goal A, staged by an agent.\n")
+                        git(working_repo, "add", goal_path)
+                    return build_commit(repo, tree, parent, *arguments)
+
+                with mock.patch.object(main_publishing, "commit_tree", commit_overtaken_by_an_agent):
+                    save(goal_path, "Goal A, overtaken.\n")
+                self.assertEqual(git(remote, "show", f"main:{goal_path}"), "Goal A, overtaken.")
+                self.assertIn("this checkout could not record it", dashboard_page())
+                self.assertEqual(git(working_repo, "log", "-1", "--format=%s"), "Agent overtakes")
+                self.assertEqual(git(working_repo, "show", f"HEAD:{goal_path}"), "Goal A, committed by an agent.")
+                self.assertEqual(git(working_repo, "show", f":{goal_path}"), "Goal A, staged by an agent.")
+                self.assertEqual(git(working_repo, "show", ":staged.md"), "Staged by an agent")
+                git(working_repo, "reset", "--quiet", "--soft", "HEAD~1")
+
                 save(goal_path, "Goal A, recorded.\n")
                 self.assertEqual(git(remote, "show", f"main:{goal_path}"), "Goal A, recorded.")
                 self.assertNotIn("this checkout could not record it", dashboard_page())

@@ -2,6 +2,7 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -61,15 +62,16 @@ def publish_paths(repo, paths, message, author="", partially=False):
         commit = ""
         if tree != git(repo, "rev-parse", f"{remote_main}^{{tree}}"):
             commit = commit_tree(repo, tree, remote_main, message, author)
-            for path in published_paths:
-                attempts[path] = {
-                    "notice": attempts.get(path, {}).get("notice", ""),
-                    "versions": [in_head.get(path), saved.get(path)],
-                }
-            _write_unpublished(repo, attempts)
+            with _unpublished_update(repo) as unpublished:
+                for path in published_paths:
+                    unpublished[path] = {
+                        "notice": unpublished.get(path, {}).get("notice", ""),
+                        "versions": [in_head.get(path), saved.get(path)],
+                    }
             git(repo, "push", "--quiet", "origin", f"{commit}:refs/heads/main", timeout=NETWORK_TIMEOUT_SECONDS)
-        for path in published_paths:
-            attempts.get(path, {})["notice"] = ""
+        with _unpublished_update(repo) as unpublished:
+            for path in published_paths:
+                unpublished.get(path, {})["notice"] = ""
 
         try:
             if has_unfinished_operation(repo):
@@ -87,24 +89,21 @@ def publish_paths(repo, paths, message, author="", partially=False):
             git(repo, "read-tree", current, environment=index)
             _git_on_paths(repo, published_paths, "reset", "--quiet", saved_tree, environment=index)
             recorded = commit_tree(repo, git(repo, "write-tree", environment=index), current, message, author)
-            _git_on_paths(repo, published_paths, "reset", "--quiet", recorded)
-            try:
+            with _replaced_index(repo, Path(scratch) / "checkout-index") as checkout_index:
+                _git_on_paths(repo, published_paths, "reset", "--quiet", recorded, environment=checkout_index)
                 git(repo, "update-ref", "-m", "dashboard: record published paths", "HEAD", recorded, current)
-            except ValueError:
-                _git_on_paths(repo, published_paths, "reset", "--quiet", current)
-                raise
-        except ValueError as problem:
-            _write_unpublished(repo, attempts)
+        except (OSError, ValueError) as problem:
             return {"commit": commit, "differing": differing, "unrecorded": str(problem)}
-        _write_unpublished(repo, attempts)
+        with _unpublished_update(repo) as unpublished:
+            for path in published_paths:
+                unpublished.pop(path, None)
     return {"commit": commit, "differing": differing, "unrecorded": ""}
 
 
 def keep_notice(repo, paths, notice):
-    unpublished = _unpublished(repo)
-    for path in paths:
-        unpublished[path] = {"versions": None, **unpublished.get(path, {}), "notice": notice}
-    _write_unpublished(repo, unpublished)
+    with _unpublished_update(repo) as unpublished:
+        for path in paths:
+            unpublished[path] = {"versions": None, **unpublished.get(path, {}), "notice": notice}
 
 
 def notices(repo):
@@ -118,9 +117,13 @@ def notices(repo):
     )
 
 
-@contextmanager
 def publishing_lock(repo):
-    with open(Path(repo) / git(repo, "rev-parse", "--git-path", "mmm-dashboard-publish.lock"), "w") as lock:
+    return _file_lock(repo, "mmm-dashboard-publish.lock")
+
+
+@contextmanager
+def _file_lock(repo, name):
+    with open(Path(repo) / git(repo, "rev-parse", "--git-path", name), "w") as lock:
         deadline = time.monotonic() + LOCK_TIMEOUT_SECONDS
         while True:
             try:
@@ -224,7 +227,34 @@ def _unpublished(repo):
     return json.loads(file.read_text()) if file.is_file() else {}
 
 
-def _write_unpublished(repo, unpublished):
-    _unpublished_file(repo).write_text(
-        json.dumps({path: entry for path, entry in unpublished.items() if _is_open_change(repo, path)})
-    )
+@contextmanager
+def _unpublished_update(repo):
+    """Has its own lock, so a save that timed out on the publishing lock can still keep its notice."""
+    with _file_lock(repo, f"{UNPUBLISHED_FILE}.lock"):
+        unpublished = _unpublished(repo)
+        yield unpublished
+        file = _unpublished_file(repo)
+        replacement = file.with_name(f"{file.name}.tmp")
+        replacement.write_text(
+            json.dumps({path: entry for path, entry in unpublished.items() if _is_open_change(repo, path)})
+        )
+        replacement.replace(file)
+
+
+@contextmanager
+def _replaced_index(repo, scratch_index):
+    """Holds git's own index lock and swaps the edited copy in at the end; on a failure the checkout's index is untouched."""
+    index = Path(repo) / git(repo, "rev-parse", "--git-path", "index")
+    index_lock = index.with_name(f"{index.name}.lock")
+    try:
+        index_lock.touch(exist_ok=False)
+    except FileExistsError:
+        raise ValueError("another git command is using this checkout")
+    try:
+        shutil.copyfile(index, scratch_index)
+        yield {"GIT_INDEX_FILE": str(scratch_index)}
+        shutil.copyfile(scratch_index, index_lock)
+        index_lock.replace(index)
+    except BaseException:
+        index_lock.unlink(missing_ok=True)
+        raise
