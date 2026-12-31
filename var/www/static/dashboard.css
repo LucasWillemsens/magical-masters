@@ -67,14 +67,17 @@ body.dashboardTabsEnabled .dashboardSection.active {
 
 .dashboardOverviewModes {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(19rem, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 1rem;
     margin-top: 1rem;
     align-items: stretch;
     min-height: calc(100vh - 11rem);
+    min-height: calc(100dvh - 11rem);
 }
 
 .dashboardModeSummary {
+    box-sizing: border-box;
+    overflow: hidden;
     display: flex;
     flex-direction: column;
     gap: 1rem;
@@ -83,6 +86,28 @@ body.dashboardTabsEnabled .dashboardSection.active {
     border-radius: 8px;
     background: var(--dashboard-panel);
     cursor: pointer;
+}
+
+@media (max-width: 48rem) {
+    .dashboardOverviewModes {
+        display: flex;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+        overflow-y: hidden;
+        scroll-snap-type: x mandatory;
+        overscroll-behavior-x: contain;
+        scrollbar-width: none;
+    }
+
+    .dashboardOverviewModes::-webkit-scrollbar {
+        display: none;
+    }
+
+    .dashboardModeSummary {
+        flex: 0 0 100%;
+        scroll-snap-align: start;
+        scroll-snap-stop: always;
+    }
 }
 
 .dashboardModeSummary:hover {
@@ -963,6 +988,12 @@ button.dashboardBreadcrumbBlocked {
     color: var(--dashboard-muted);
 }
 
+.dashboardOutcomeExcerpt {
+    min-width: 14rem;
+    max-width: 24rem;
+    overflow-wrap: anywhere;
+}
+
 .dashboardSessionLink {
     color: var(--dashboard-accent);
     font-weight: 600;
@@ -1051,6 +1082,29 @@ button.dashboardBreadcrumbBlocked {
     margin: 0.25rem 0 0.8rem 0;
 }
 
+.dashboardPublishForm {
+    flex-direction: column;
+    align-items: stretch;
+}
+
+.dashboardPublishForm h4,
+.dashboardPublishForm p {
+    margin: 0;
+}
+
+.dashboardPublishForm textarea {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 0.5rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    font: inherit;
+}
+
+.dashboardPublishForm .dashboardConfirmButton {
+    align-self: flex-start;
+}
+
 .dashboardConfirmLabel {
     display: inline-flex;
     align-items: center;
@@ -1058,6 +1112,11 @@ button.dashboardBreadcrumbBlocked {
     color: var(--dashboard-muted);
     font-size: 0.85rem;
     cursor: pointer;
+}
+
+.dashboardConfirmLabel:has(input:disabled) {
+    opacity: 0.5;
+    cursor: not-allowed;
 }
 
 .dashboardConfirmButton {
@@ -1209,13 +1268,14 @@ button.dashboardBreadcrumbBlocked {
 .dashboardCandidateActions button:hover,
 .dashboardFileForm button:hover,
 .dashboardMindmapNewGoalForm button:hover:not(:disabled),
-.dashboardPromptSend button:hover {
+.dashboardPromptSend button:hover:not(:disabled) {
     background: var(--dashboard-accent);
     color: #ffffff;
 }
 
 .dashboardCandidateDecisions button:disabled,
-.dashboardMindmapNewGoalForm button:disabled {
+.dashboardMindmapNewGoalForm button:disabled,
+.dashboardPromptSend button:disabled {
     background: var(--dashboard-nav);
     color: var(--dashboard-muted);
     cursor: not-allowed;
@@ -1397,6 +1457,111 @@ button.dashboardBreadcrumbBlocked {
     margin: 0.25rem 0 0 0;
     color: var(--dashboard-muted);
     font-size: 0.85rem;
+}
+
+.dashboardSessionState {
+    margin: 0.5rem 0 0 0;
+    font-weight: 600;
+}
+
+.dashboardSessionState.running {
+    color: var(--dashboard-accent);
+}
+
+.dashboardSessionState.waiting {
+    color: var(--dashboard-danger);
+}
+
+.dashboardSessionReply {
+    margin-bottom: 1rem;
+}
+
+.dashboardSessionReply label {
+    font-weight: 600;
+}
+
+.dashboardRequest {
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+    background: var(--dashboard-panel);
+    border: 2px solid var(--dashboard-danger);
+    border-radius: 6px;
+    padding: 0.75rem 1rem;
+    margin-bottom: 1rem;
+}
+
+.dashboardRequest a {
+    color: var(--dashboard-accent);
+    text-decoration: underline;
+}
+
+.dashboardRequest h2 {
+    margin: 0;
+}
+
+.dashboardRequest textarea,
+.dashboardRequest input[type="number"] {
+    width: 100%;
+    box-sizing: border-box;
+    padding: 0.5rem;
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    font: inherit;
+}
+
+.dashboardRequestField {
+    border: 1px solid var(--dashboard-border);
+    border-radius: 6px;
+    min-width: 0;
+}
+
+.dashboardRequestField legend {
+    font-weight: 600;
+}
+
+.dashboardRequestQuestion {
+    margin: 0 0 0.5rem 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.dashboardChoice {
+    display: flex;
+    gap: 0.5rem;
+    align-items: baseline;
+    margin-bottom: 0.4rem;
+}
+
+.dashboardChoiceDescription {
+    display: block;
+    color: var(--dashboard-muted);
+    font-size: 0.85rem;
+}
+
+.dashboardOutcome {
+    background: var(--dashboard-panel);
+    border: 2px solid var(--dashboard-accent);
+    border-radius: 6px;
+    padding: 0.75rem 1rem;
+    margin-bottom: 1rem;
+}
+
+.dashboardOutcome h2 {
+    margin: 0 0 0.5rem 0;
+    color: var(--dashboard-accent);
+}
+
+.dashboardOutcomeText {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.dashboardOutcomeFailure {
+    margin: 0 0 0.5rem 0;
+    color: var(--dashboard-danger);
+    font-weight: 600;
+    overflow-wrap: anywhere;
 }
 
 .dashboardMessage {

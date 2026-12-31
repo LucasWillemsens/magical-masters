@@ -1,6 +1,6 @@
 {% extends 'base.jinja2' %}
 
-{% block title %}Session history{% endblock %}
+{% block title %}{{ session.title }}{% endblock %}
 
 {% block body_class %}dashboardPage{% endblock %}
 
@@ -8,14 +8,54 @@
 <link rel="stylesheet" href="{{ static('dashboard.css') }}">
 {% endblock %}
 
+{% macro choice(field, value, label, description, input_type, chosen) %}
+<label class="dashboardChoice">
+    <input type="{{ input_type }}" name="field-{{ field.key }}" value="{{ value }}"{% if chosen %} checked{% endif %}>
+    <span>{{ label }}{% if description %}<span class="dashboardChoiceDescription">{{ description }}</span>{% endif %}</span>
+</label>
+{% endmacro %}
+
+{% macro form_field(field, fields) %}
+{% set required = field.get('required') and not field.get('when') %}
+<fieldset class="dashboardRequestField">
+    <legend>{{ field.get('title') or field.key }}{% if required %} (required){% endif %}</legend>
+    {% if field.get('description') %}<p class="dashboardRequestQuestion">{{ field.get('description') }}</p>{% endif %}
+    {% for condition in field.get('when') or [] %}
+    {% set asked = fields|selectattr('key', 'equalto', condition.key)|first %}
+    <p class="dashboardEmpty">Counts only when “{{ (asked and asked.get('title')) or condition.key }}” is {{ 'not ' if condition.op == 'neq' }}{{ condition.value }}.</p>
+    {% endfor %}
+    {% if field.type == 'external' %}
+    <p class="dashboardRequestQuestion">{% if field.url.startswith(('https://', 'http://')) %}<a href="{{ field.url }}" target="_blank" rel="noopener noreferrer">{{ field.url }}</a>{% else %}{{ field.url }}{% endif %}</p>
+    {{ choice(field, 'true', 'Done — I opened this link', '', 'checkbox', false) }}
+    {% elif field.type == 'boolean' %}
+    {{ choice(field, 'true', 'Yes', '', 'radio', field.get('default') is sameas true) }}
+    {{ choice(field, 'false', 'No', '', 'radio', field.get('default') is sameas false) }}
+    {% elif field.get('options') %}
+    {% for option in field.get('options') %}
+    {% if field.type == 'multiselect' %}
+    {{ choice(field, option.value, option.label, option.get('description'), 'checkbox', option.value in (field.get('default') or [])) }}
+    {% else %}
+    {{ choice(field, option.value, option.label, option.get('description'), 'radio', option.value == field.get('default')) }}
+    {% endif %}
+    {% endfor %}
+    {% if field.get('custom') %}
+    <textarea name="custom-{{ field.key }}" rows="2" aria-label="Your own answer" placeholder="{{ 'And your own answer' if field.type == 'multiselect' else 'Or your own answer, instead of a choice above' }}"></textarea>
+    {% endif %}
+    {% elif field.type in ('number', 'integer') %}
+    <input type="number" step="{{ '1' if field.type == 'integer' else 'any' }}" name="field-{{ field.key }}" aria-label="{{ field.get('title') or field.key }}" value="{{ field.get('default', '') }}"{% if required %} required{% endif %}>
+    {% else %}
+    <textarea name="field-{{ field.key }}" rows="2" aria-label="{{ field.get('title') or field.key }}" placeholder="{{ field.get('placeholder', '') }}"{% if required %} required{% endif %}>{{ field.get('default', '') }}</textarea>
+    {% endif %}
+</fieldset>
+{% endmacro %}
+
 {% block content %}
-<div class="dashboardHistory">
-    <h1>Session history</h1>
+<div class="dashboardHistory" id="dashboardSession">
     <p class="dashboardHistoryBack">
         <a href="{{ url('MMM:dashboard') }}#sessions">back to the dashboard's sessions</a>
     </p>
-    <div class="dashboardHistorySession">
-        <h2>{{ session.title }}</h2>
+    <div class="dashboardHistorySession" data-live="session">
+        <h1>{{ session.title }}</h1>
         <p class="dashboardTreePath" title="{{ session.id }}">{{ session.shortId }}</p>
         <p class="dashboardHistoryMeta">
             Agent {{ session.agent }} · Model {{ session.model }} ·
@@ -23,29 +63,98 @@
             created <span title="{{ printLocalTime(session.timeCreated) }}">{{ printDayStamp(session.timeCreated) }}</span> ·
             updated <span title="{{ printLocalTime(session.timeUpdated) }}">{{ printDayStamp(session.timeUpdated) }}</span>
         </p>
-    </div>
-    {% for message in sessionMessages %}
-    <div class="dashboardMessage {{ message.type }}">
-        <p class="dashboardMessageHead">
-            <span class="dashboardMessageType">{{ message.type }}</span>
-            {% if message.agent %}<span class="dashboardMessageAgent">{{ message.agent }}</span>{% endif %}
-            {% if message.timeCreated %}<span class="dashboardMessageTime" title="{{ printLocalTime(message.timeCreated) }}">{{ printDayStamp(message.timeCreated) }}</span>{% endif %}
-            {% if message.description %}<span class="dashboardMessageDescription">{{ message.description }}</span>{% endif %}
-        </p>
-        {% if message.text %}
-        <pre class="dashboardMessageText">{{ message.text }}</pre>
+        {% if activity is none %}
+        <p class="dashboardSessionState">The OpenCode server is unreachable — it cannot say whether this session runs.</p>
+        {% elif activity.requests %}
+        <p class="dashboardSessionState waiting">Waiting for your answer</p>
+        {% elif activity.running %}
+        <p class="dashboardSessionState running">Running — new output appears here by itself</p>
+        {% else %}
+        <p class="dashboardSessionState">Idle — a reply continues this session</p>
         {% endif %}
-        {% for part in message.parts %}
-        <div class="dashboardMessagePart {{ part.kind }}">
-            {% if part.label %}<p class="dashboardPartLabel">{{ part.label }}</p>{% endif %}
-            {% if part.text %}<pre class="dashboardPartText">{{ part.text }}</pre>{% endif %}
-        </div>
+    </div>
+    <div class="dashboardSessionNotes" role="status">
+        {% if error %}<p class="dashboardErrorNote">{{ error }}</p>{% elif note %}<p class="dashboardSavedNote">{{ note }}</p>{% endif %}
+    </div>
+    <p class="dashboardErrorNote" id="dashboardSessionStale" hidden></p>
+    <div data-live="requests">
+        {% for pending in (activity.requests if activity else []) %}
+        <form method="post" class="dashboardRequest" action="{{ answerUrl }}" data-request="{{ pending.id }}">
+            {{ csrf_input }}
+            <input type="hidden" name="request" value="{{ pending.id }}">
+            {% if pending.sessionID != session.id %}
+            <p class="dashboardHistoryMeta">Asked by its subagent session <a href="{{ url('MMM:sessionHistory', args=[pending.sessionID]) }}">{{ pending.sessionTitle }}</a></p>
+            {% endif %}
+            {% if pending.kind == 'permission' %}
+            <h2>Permission needed: {{ pending.action }}</h2>
+            {% if pending.get('message') %}<p>{{ pending.get('message') }}</p>{% endif %}
+            {% for resource in pending.resources %}<pre class="dashboardPartText">{{ resource }}</pre>{% endfor %}
+            <textarea name="message" rows="2" aria-label="Reason for rejecting" placeholder="When rejecting: tell the agent what to do instead (optional)"></textarea>
+            <div class="dashboardPromptSend">
+                <button type="submit" name="decision" value="once">Allow once</button>
+                {% if pending.get('save') %}
+                <button type="submit" name="decision" value="always">Always allow {{ pending.get('save')|join(', ') }}</button>
+                {% endif %}
+                <button type="submit" name="decision" value="reject">Reject</button>
+            </div>
+            {% else %}
+            <h2>{{ pending.title }}</h2>
+            {% for field in pending.fields if not field.get('hidden') %}{{ form_field(field, pending.fields) }}{% endfor %}
+            <div class="dashboardPromptSend">
+                <button type="submit" name="decision" value="answer">Send answer</button>
+                <button type="submit" name="decision" value="dismiss" formnovalidate>Dismiss without answering</button>
+            </div>
+            {% endif %}
+        </form>
         {% endfor %}
     </div>
-    {% else %}
-    <p class="dashboardEmpty">This session has no recorded messages.</p>
-    {% endfor %}
+    <div data-live="outcome">
+        {% if sessionMessages %}
+        <section class="dashboardOutcome">
+            <h2>{{ 'Latest answer so far' if activity and activity.running else 'Outcome' }}</h2>
+            {% if outcome.failure %}<p class="dashboardOutcomeFailure">{{ outcome.failure }}</p>{% endif %}
+            {% if outcome.answer %}
+            <div class="dashboardOutcomeText">{{ outcome.answer }}</div>
+            {% elif not outcome.failure %}
+            <p class="dashboardEmpty">This session has not written an answer yet.</p>
+            {% endif %}
+        </section>
+        {% endif %}
+    </div>
+    <form method="post" class="dashboardPromptForm dashboardSessionReply" action="{{ replyUrl }}">
+        {{ csrf_input }}
+        <label for="sessionReply">Reply to this session</label>
+        <textarea id="sessionReply" name="prompt" rows="4" required placeholder="Answer, correct, or give the next instruction">{{ draft }}</textarea>
+        <div class="dashboardPromptSend" data-live="send">
+            <button type="submit"{% if activity is none %} disabled title="The OpenCode server is unreachable, so nothing can be sent right now."{% endif %}>Send reply</button>
+        </div>
+    </form>
+    <h2>Full history</h2>
+    <div data-live="history">
+        {% for message in sessionMessages %}
+        <div class="dashboardMessage {{ message.type }}">
+            <p class="dashboardMessageHead">
+                <span class="dashboardMessageType">{{ message.type }}</span>
+                {% if message.agent %}<span class="dashboardMessageAgent">{{ message.agent }}</span>{% endif %}
+                {% if message.timeCreated %}<span class="dashboardMessageTime" title="{{ printLocalTime(message.timeCreated) }}">{{ printDayStamp(message.timeCreated) }}</span>{% endif %}
+                {% if message.description %}<span class="dashboardMessageDescription">{{ message.description }}</span>{% endif %}
+            </p>
+            {% if message.text %}
+            <pre class="dashboardMessageText">{{ message.text }}</pre>
+            {% endif %}
+            {% for part in message.parts %}
+            <div class="dashboardMessagePart {{ part.kind }}">
+                {% if part.label %}<p class="dashboardPartLabel">{{ part.label }}</p>{% endif %}
+                {% if part.text %}<pre class="dashboardPartText">{{ part.text }}</pre>{% endif %}
+            </div>
+            {% endfor %}
+        </div>
+        {% else %}
+        <p class="dashboardEmpty">This session has no recorded messages.</p>
+        {% endfor %}
+    </div>
 </div>
+<script type="module" src="{{ static('dashboardSession.js') }}"></script>
 {% endblock %}
 
 {% block back_button %}<a class="backlink" href="{{ url('MMM:index') }}">back</a>{% endblock %}

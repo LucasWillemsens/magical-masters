@@ -14,6 +14,8 @@ from pathlib import Path
 from django.conf import settings
 from django.utils.timezone import localtime, now
 
+from . import main_publishing
+
 SESSION_LISTING_HOURS = 24
 
 SESSION_LINK_DAYS = 7
@@ -23,6 +25,10 @@ SESSION_SUMMARY_EXCERPTS = 8
 SESSION_SUMMARY_EXCERPT_CHARS = 320
 
 SESSION_SUMMARY_CHARS = 640
+
+SESSION_OUTCOME_EXCERPT_CHARS = 240
+
+SESSION_OUTCOME_CHARS = 20000
 
 MESSAGE_TEXT_CHARS = 4000
 
@@ -108,18 +114,44 @@ DASHBOARD_GIT_TIMEOUT_SECONDS = 60
 
 
 def commit_dashboard_edit(message, paths):
-    """Commits the saved paths that git does not ignore and pushes; a failed push stays local and is recorded."""
+    """Commits the saved paths that git does not ignore and gets them onto GitHub's main; a failure is kept as a notice."""
     if not settings.DASHBOARD_GIT_COMMITS or not settings.DASHBOARD_GIT_AUTHOR:
         return
     repo = working_repo().resolve()
     relative_paths = [Path(path).resolve().relative_to(repo).as_posix() for path in paths]
-    failure_file = repo / _git(repo, "rev-parse", "--git-path", DASHBOARD_PUSH_FAILURE_FILE).stdout.strip()
     ignored = _git(repo, "check-ignore", "--", *relative_paths, check=False).stdout.splitlines()
+    saved_paths = [path for path in relative_paths if path not in ignored]
+    unpushed = (
+        "Dashboard edits are not pushed — the edit stays an open change in the working checkout;"
+        " save it again to retry."
+    )
+    try:
+        with main_publishing.publishing_lock(repo):
+            if main_publishing.checked_out_branch(repo) == "main":
+                _commit_and_push_main(repo, message, saved_paths)
+                return
+            try:
+                published = main_publishing.publish_paths(
+                    repo, saved_paths, message, settings.DASHBOARD_GIT_AUTHOR
+                )
+            except ValueError as problem:
+                main_publishing.keep_notice(repo, saved_paths, f"{unpushed} {problem}")
+                return
+            if published["unrecorded"]:
+                main_publishing.keep_notice(
+                    repo,
+                    saved_paths,
+                    f"GitHub has the save of {', '.join(saved_paths)}, but this checkout could not record it:"
+                    f" {published['unrecorded']}.",
+                )
+    except ValueError as problem:
+        main_publishing.keep_notice(repo, saved_paths, f"{unpushed} {problem}")
+
+
+def _commit_and_push_main(repo, message, relative_paths):
+    failure_file = repo / _git(repo, "rev-parse", "--git-path", DASHBOARD_PUSH_FAILURE_FILE).stdout.strip()
     committed_paths = [
-        path
-        for path in relative_paths
-        if path not in ignored
-        and ((repo / path).exists() or _git(repo, "ls-files", "--", path).stdout)
+        path for path in relative_paths if (repo / path).exists() or _git(repo, "ls-files", "--", path).stdout
     ]
     try:
         if committed_paths:
@@ -138,7 +170,7 @@ def commit_dashboard_edit(message, paths):
             _git(repo, "rebase", "--abort", check=False)
         failure_file.write_text(f"git pull --rebase failed: {pull.stderr.strip()}")
         return
-    push = _git(repo, "push", "--quiet", check=False)
+    push = _git(repo, "push", "--quiet", "origin", "refs/heads/main:refs/heads/main", check=False)
     if push.returncode:
         failure_file.write_text(f"git push failed: {push.stderr.strip()}")
         return
@@ -156,13 +188,14 @@ def dashboard_commit_problem():
     repo = working_repo()
     try:
         failure_file = repo / _git(repo, "rev-parse", "--git-path", DASHBOARD_PUSH_FAILURE_FILE).stdout.strip()
-    except (OSError, subprocess.SubprocessError) as error:
+        unpublished = main_publishing.notices(repo)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         return f"git cannot answer in the working checkout: {error}"
     if not failure_file.is_file():
-        return ""
+        return unpublished
     return (
         "Dashboard edits are not pushed — committed edits stay local and the next save retries. "
-        + failure_file.read_text()
+        + f"{failure_file.read_text()} {unpublished}".strip()
     )
 
 
@@ -1129,7 +1162,13 @@ def opencode_sessions(max_age_hours=SESSION_LISTING_HOURS):
         cutoff_ms = _session_age_cutoff_ms(max_age_hours)
         sessions = _session_briefs(connection, cutoff_ms)
         summary_excerpts = _summary_excerpts(connection, cutoff_ms)
+        outcomes = _session_outcomes(connection, [session["id"] for session in sessions])
     for session in sessions:
+        outcome = outcomes[session["id"]]
+        session["outcomeExcerpt"] = _bounded_text(
+            _collapsed_text(outcome["failure"] or outcome["answer"]),
+            SESSION_OUTCOME_EXCERPT_CHARS,
+        )
         session["summary"] = _session_summary(summary_excerpts.get(session["id"], []))
     return sessions
 
@@ -1145,38 +1184,17 @@ def has_older_sessions(max_age_hours=SESSION_LISTING_HOURS):
     return row is not None
 
 
-GIT_TIMEOUT_SECONDS = 15
-
 GH_TIMEOUT_SECONDS = 60
 
 
-def open_changes():
-    try:
-        completed = subprocess.run(
-            ["git", "status", "--porcelain"],
-            cwd=working_repo(),
-            capture_output=True,
-            text=True,
-            timeout=GIT_TIMEOUT_SECONDS,
-        )
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    if completed.returncode != 0:
-        return None
-    return [
-        {"state": line[:2].strip(), "path": line[3:]}
-        for line in completed.stdout.splitlines()
-    ]
-
-
-def open_pull_requests():
-    """The working repository's open pull requests as gh lists them —
+def open_pull_requests(repo):
+    """The repository's open pull requests as gh lists them —
     each its number, title, and GitHub url, in gh's own order — None
     when gh cannot answer."""
     try:
         completed = subprocess.run(
             [gh_executable(), "pr", "list", "--json", "number,title,url"],
-            cwd=working_repo(),
+            cwd=repo,
             capture_output=True,
             text=True,
             timeout=GH_TIMEOUT_SECONDS,
@@ -1191,25 +1209,40 @@ def open_pull_requests():
     ]
 
 
-def merge_pull_request(number_text):
+def merge_pull_request(repo, number_text):
     number = number_text.strip()
     if not BASE10_DIGITS.match(number):
         raise ValueError("A pull request is named by its number alone.")
     try:
         completed = subprocess.run(
             [gh_executable(), "pr", "merge", number, "--merge", "--delete-branch"],
-            cwd=working_repo(),
+            cwd=repo,
             capture_output=True,
             text=True,
             timeout=GH_TIMEOUT_SECONDS,
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise ValueError(f"gh could not merge pull request #{number}: {error}")
-    if completed.returncode != 0:
+    if completed.returncode != 0 and not _pull_request_is_merged(repo, number):
         raise ValueError(
             _bounded_text((completed.stderr or completed.stdout).strip(), 400)
         )
     return int(number)
+
+
+def _pull_request_is_merged(repo, number):
+    """gh also fails when only its local cleanup failed after GitHub merged."""
+    try:
+        completed = subprocess.run(
+            [gh_executable(), "pr", "view", number, "--json", "state", "--jq", ".state"],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            timeout=GH_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return completed.returncode == 0 and completed.stdout.strip() == "MERGED"
 
 
 def gh_executable():
@@ -1242,14 +1275,33 @@ def production_deploy_command():
     return [sys.executable, str(production_manager()), "deploy"]
 
 
+def production_directory():
+    deployments_directory = os.environ.get("MMM_PRODUCTION_DEPLOYMENTS_DIR")
+    return (
+        Path(deployments_directory) if deployments_directory else working_repo() / "var" / "deployments"
+    ) / "production"
+
+
+def production_status():
+    """What the production manager last recorded, None before the first deploy."""
+    try:
+        deployment = json.loads((production_directory() / "state.json").read_text())["deployment"]
+    except (OSError, ValueError, KeyError):
+        return None
+    built_at = deployment.get("built_at")
+    return {
+        "status": deployment.get("status") or "undeployed",
+        "commit": (deployment.get("head_sha") or "")[:7],
+        "builtAt": datetime.fromisoformat(built_at) if built_at else None,
+        "failure": (deployment.get("failure") or "").partition("\n")[0],
+    }
+
+
 def deploy_production():
     manager = production_manager()
     if not manager.is_file():
         raise ValueError(f"The production deploy manager {manager} does not exist.")
-    deployments_directory = os.environ.get("MMM_PRODUCTION_DEPLOYMENTS_DIR")
-    deploy_directory = (
-        Path(deployments_directory) if deployments_directory else working_repo() / "var" / "deployments"
-    ) / "production"
+    deploy_directory = production_directory()
     deploy_directory.mkdir(parents=True, exist_ok=True)
     log_handle = open(deploy_directory / "deploy.log", "a")
     try:
@@ -1292,6 +1344,26 @@ def details_with_recent_sessions(details):
     return enriched_details
 
 
+def session_family(session_id):
+    """Titles by id of the working repository's session and every subagent session beneath it."""
+    with _session_db() as connection:
+        if connection is None:
+            return {}
+        rows = connection.execute(
+            """
+            WITH RECURSIVE family(id, title) AS (
+                SELECT id, title FROM session_v2 WHERE id = ? AND directory = ?
+                UNION
+                SELECT child.id, child.title FROM session_v2 AS child
+                JOIN family ON child.parent_id = family.id
+            )
+            SELECT id, title FROM family
+            """,
+            (session_id, str(working_repo())),
+        ).fetchall()
+    return {family_id: title or "(untitled)" for family_id, title in rows}
+
+
 def session_history(session_id):
     with _session_db() as connection:
         if connection is None:
@@ -1308,15 +1380,31 @@ def session_history(session_id):
             return None
         message_rows = connection.execute(
             """
-            SELECT type, data FROM session_message
+            SELECT id, type, data FROM session_message
             WHERE session_id = ?
             ORDER BY seq
             """,
             (session_id,),
         ).fetchall()
+        recorded_parts_by_message = {}
+        if _has_session_part_table(connection):
+            for message_id, part_data in connection.execute(
+                """
+                SELECT message_id, data FROM session_part
+                WHERE session_id = ?
+                ORDER BY message_id, ordinal
+                """,
+                (session_id,),
+            ):
+                recorded_parts_by_message.setdefault(message_id, []).append(json.loads(part_data))
+        outcome = _session_outcomes(connection, [session_id])[session_id]
     return {
+        "outcome": outcome,
         "session": _session_brief(session_row, len(message_rows)),
-        "messages": [_history_message(mtype, data) for mtype, data in message_rows],
+        "messages": [
+            _history_message(mtype, data, recorded_parts_by_message.get(message_id))
+            for message_id, mtype, data in message_rows
+        ],
     }
 
 
@@ -1897,6 +1985,15 @@ def _recorded_sessions_by_id(connection, session_ids):
     }
 
 
+def _has_session_part_table(connection):
+    return (
+        connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'session_part'"
+        ).fetchone()
+        is not None
+    )
+
+
 def _sessions_stating_questions(connection, cutoff_ms):
     briefs = _session_briefs(connection, cutoff_ms)
     if not briefs:
@@ -1904,8 +2001,8 @@ def _sessions_stating_questions(connection, cutoff_ms):
     age_filter, age_parameters = _session_age_filter(cutoff_ms)
     message_rows = connection.execute(
         f"""
-        SELECT sid, data FROM (
-            SELECT m.session_id AS sid, m.data AS data,
+        SELECT sid, mid, data FROM (
+            SELECT m.session_id AS sid, m.id AS mid, m.data AS data,
                    ROW_NUMBER() OVER (
                        PARTITION BY m.session_id ORDER BY m.seq DESC
                    ) AS rn
@@ -1916,13 +2013,29 @@ def _sessions_stating_questions(connection, cutoff_ms):
         """,
         (str(working_repo()), *age_parameters),
     ).fetchall()
+    recorded_texts_by_message = {}
+    if message_rows and _has_session_part_table(connection):
+        last_message_ids = [message_id for _, message_id, _ in message_rows]
+        for message_id, part_text in connection.execute(
+            f"""
+            SELECT message_id, json_extract(data, '$.text') FROM session_part
+            WHERE message_id IN ({",".join("?" for _ in last_message_ids)})
+              AND json_extract(data, '$.text') IS NOT NULL
+            ORDER BY message_id, ordinal
+            """,
+            last_message_ids,
+        ):
+            recorded_texts_by_message.setdefault(message_id, []).append(part_text)
     last_message_texts = {}
-    for session_id, data in message_rows:
+    for session_id, message_id, data in message_rows:
         payload = json.loads(data)
         text_pieces = [payload.get("text") or ""]
-        for part in payload.get("content") or []:
-            if isinstance(part, dict):
-                text_pieces.append(part.get("text") or "")
+        if message_id in recorded_texts_by_message:
+            text_pieces.extend(recorded_texts_by_message[message_id])
+        else:
+            for part in payload.get("content") or []:
+                if isinstance(part, dict):
+                    text_pieces.append(part.get("text") or "")
         last_message_texts[session_id] = _collapsed_text("\n".join(text_pieces)).casefold()
     return [
         {
@@ -1965,6 +2078,31 @@ def _session_brief(session_row, message_count):
 
 def _summary_excerpts(connection, cutoff_ms):
     age_filter, age_parameters = _session_age_filter(cutoff_ms)
+    has_recorded_parts = _has_session_part_table(connection)
+    separate_part_piece = ""
+    embedded_part_guard = ""
+    summary_parameters = [
+        str(working_repo()),
+        *age_parameters,
+        str(working_repo()),
+        *age_parameters,
+    ]
+    if has_recorded_parts:
+        separate_part_piece = f"""
+            UNION ALL
+            SELECT p.session_id, m.seq, p.ordinal, 'assistant',
+                   substr(json_extract(p.data, '$.text'), 1, {SESSION_SUMMARY_EXCERPT_CHARS})
+            FROM session_part AS p
+            JOIN session_message AS m ON m.id = p.message_id
+            WHERE m.type = 'assistant'
+              AND json_extract(p.data, '$.type') = 'text'
+              AND json_extract(p.data, '$.text') IS NOT NULL
+              AND p.session_id IN (SELECT id FROM session_v2 WHERE directory = ?{age_filter})"""
+        embedded_part_guard = """
+              AND NOT EXISTS (
+                  SELECT 1 FROM session_part AS p WHERE p.message_id = m.id
+              )"""
+        summary_parameters.extend([str(working_repo()), *age_parameters])
     rows = connection.execute(
         f"""
         WITH pieces AS (
@@ -1980,7 +2118,7 @@ def _summary_excerpts(connection, cutoff_ms):
             FROM session_message AS m, json_each(m.data, '$.content') AS je
             WHERE m.type = 'assistant'
               AND json_extract(je.value, '$.type') = 'text'
-              AND m.session_id IN (SELECT id FROM session_v2 WHERE directory = ?{age_filter})
+              AND m.session_id IN (SELECT id FROM session_v2 WHERE directory = ?{age_filter}){embedded_part_guard}{separate_part_piece}
         )
         SELECT sid, kind, excerpt FROM (
             SELECT sid, kind, excerpt,
@@ -1988,12 +2126,7 @@ def _summary_excerpts(connection, cutoff_ms):
             FROM pieces
         ) WHERE rn <= {SESSION_SUMMARY_EXCERPTS}
         """,
-        (
-            str(working_repo()),
-            *age_parameters,
-            str(working_repo()),
-            *age_parameters,
-        ),
+        summary_parameters,
     ).fetchall()
     excerpts = {}
     for session_id, kind, excerpt in rows:
@@ -2016,25 +2149,81 @@ def _session_summary(excerpts):
     return "\n".join(lines)
 
 
-def _history_message(mtype, data):
+def _session_outcomes(connection, session_ids):
+    """Per session its last written answer, and the failure that ended it after that answer."""
+    if not session_ids:
+        return {}
+    placeholders = ",".join("?" for _ in session_ids)
+    answer_texts = f"""
+        SELECT m.session_id, m.seq, je.key AS ordinal, json_extract(je.value, '$.text') AS text
+        FROM session_message AS m, json_each(m.data, '$.content') AS je
+        WHERE m.type = 'assistant'
+          AND json_extract(je.value, '$.type') = 'text'
+          AND m.session_id IN ({placeholders})"""
+    parameters = list(session_ids)
+    if _has_session_part_table(connection):
+        answer_texts += f"""
+        UNION
+        SELECT m.session_id, m.seq, p.ordinal, json_extract(p.data, '$.text')
+        FROM session_part AS p
+        JOIN session_message AS m ON m.id = p.message_id
+        WHERE m.type = 'assistant'
+          AND p.type = 'text'
+          AND m.session_id IN ({placeholders})"""
+        parameters.extend(session_ids)
+    last_answers = {}
+    for session_id, seq, _, text in connection.execute(
+        f"{answer_texts} ORDER BY 1, 2, 3", parameters
+    ):
+        if not (text or "").strip():
+            continue
+        answer_seq, texts = last_answers.get(session_id, (None, []))
+        last_answers[session_id] = (seq, texts + [text] if seq == answer_seq else [text])
+    outcomes = {
+        session_id: {
+            "answer": _bounded_text(
+                "\n\n".join(last_answers.get(session_id, (None, []))[1]), SESSION_OUTCOME_CHARS
+            ),
+            "failure": "",
+        }
+        for session_id in session_ids
+    }
+    for session_id, seq, data in connection.execute(
+        f"""
+        SELECT session_id, MAX(seq), data FROM session_message
+        WHERE type = 'idle' AND session_id IN ({placeholders})
+        GROUP BY session_id
+        """,
+        session_ids,
+    ):
+        ending = json.loads(data)
+        answered_later = session_id in last_answers and last_answers[session_id][0] > seq
+        if ending.get("outcome") == "failed" and not answered_later:
+            error_message = (ending.get("error") or {}).get("message") or "no error recorded"
+            outcomes[session_id]["failure"] = f"Failed: {error_message}"
+    return outcomes
+
+
+def _history_message(mtype, data, recorded_parts=None):
     payload = json.loads(data)
     time_created = (payload.get("time") or {}).get("created")
+    message_parts = recorded_parts if recorded_parts else payload.get("content") or []
     message = {
         "type": mtype,
         "timeCreated": _epoch_datetime(time_created) if time_created else None,
         "agent": payload.get("agent") or "",
         "description": payload.get("description") or "",
         "text": _bounded_text(payload.get("text") or payload.get("summary") or ""),
-        "parts": _assistant_parts(payload) if mtype == "assistant" else [],
+        "parts": _assistant_parts(message_parts) if mtype == "assistant" else [],
     }
     if mtype != "assistant" and not message["text"]:
         message["text"] = _event_detail(payload)
     return message
 
 
-def _assistant_parts(payload):
+def _assistant_parts(message_parts):
     parts = []
-    for part in payload.get("content") or []:
+    for part in message_parts:
         kind = part.get("type") or "part"
         if kind == "text":
             parts.append({"kind": kind, "label": "", "text": _bounded_text(part.get("text") or "")})
@@ -2064,6 +2253,15 @@ def _tool_text(part):
     for output_piece in state.get("content") or []:
         if isinstance(output_piece, dict) and output_piece.get("text"):
             lines.append(output_piece["text"])
+    error = state.get("error")
+    if isinstance(error, dict):
+        error_text = error.get("message") or ""
+    elif isinstance(error, str):
+        error_text = error
+    else:
+        error_text = ""
+    if error_text:
+        lines.append(error_text)
     return "\n".join(lines)
 
 

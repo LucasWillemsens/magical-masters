@@ -44,12 +44,23 @@ urlpatterns = [
     path("dashboard/file/", dashboard_views.saveFile, name="saveFile"),
     path("dashboard/prompt/", dashboard_views.sendPrompt, name="sendPrompt"),
     path("dashboard/ask-critic/", dashboard_views.askCritic, name="askCritic"),
+    path("dashboard/publish-changes/", dashboard_views.publishChanges, name="publishChanges"),
     path("dashboard/merge-pr/", dashboard_views.mergePullRequest, name="mergePullRequest"),
     path("dashboard/deploy/", dashboard_views.deployProduction, name="deployProduction"),
     path(
         "dashboard/session/<str:session_id>/",
         dashboard_views.sessionHistory,
         name="sessionHistory",
+    ),
+    path(
+        "dashboard/session/<str:session_id>/reply/",
+        dashboard_views.replyToSession,
+        name="replyToSession",
+    ),
+    path(
+        "dashboard/session/<str:session_id>/answer/",
+        dashboard_views.answerSessionRequest,
+        name="answerSessionRequest",
     ),
 
     path("", demo_views.home, name="home"),

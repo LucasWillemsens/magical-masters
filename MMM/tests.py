@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import closing
 from html.parser import HTMLParser
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -38,6 +39,8 @@ from . import battle_rules
 from . import board_presentation
 from . import play_cookies
 from . import dashboard_data
+from . import main_publishing
+from . import open_changes
 from . import opencode_server
 from . import api_docs
 from .band_views import NEWS_ITEMS
@@ -16336,8 +16339,8 @@ class _DashboardOrderLists(HTMLParser):
 class _DashboardSessions(HTMLParser):
     """Walks the rendered dashboard's sessions section and records the
     listing table's column labels, every row's title with its created
-    and updated clock times, its summary, and the history link it
-    opens, the empty state's text when no session renders, and every
+    and updated clock times, its outcome, its summary, and the history
+    link it opens, the empty state's text when no session renders, and every
     anchor of the section with the target it opens — so the listing's
     concise shape is asserted as rendered structure: no session id, no
     agent, no model, no message count among its columns, the date
@@ -16345,7 +16348,7 @@ class _DashboardSessions(HTMLParser):
     initially, and the older ones reachable through the control that
     follows the table."""
 
-    ROW_FIELDS = ("title", "created", "updated", "summary")
+    ROW_FIELDS = ("title", "created", "updated", "outcome", "summary")
 
     def __init__(self):
         super().__init__(convert_charrefs=True)
@@ -18224,6 +18227,68 @@ assert(overviewBack !== null, 'the improving page links back to the overview');
 fireElement(overviewBack, 'click');
 assert(activeSectionIds().join() === 'overview',
     'the back link returns to the overview');
+const overviewModeHeights = modeSummaries.map((mode) => mode.style.height);
+assert(overviewModeHeights.every((height) => height !== '' && height === overviewModeHeights[0]),
+    'returning to the overview gives every summary the same height');
+const firstModeSummary = modeSummaries[0];
+const verticalSwipeTouch = { identifier: 31, clientX: 200, clientY: 100 };
+fireElement(firstModeSummary, 'touchstart', { changedTouches: [verticalSwipeTouch] });
+documentTouch('touchmove', { ...verticalSwipeTouch, clientX: 204, clientY: 190 });
+documentTouch('touchend', { ...verticalSwipeTouch, clientX: 204, clientY: 190 });
+fireElement(firstModeSummary, 'click');
+assert(activeSectionIds().join() === 'mindmap',
+    'a vertical swipe ending on a summary still opens its mode, as a tap does');
+fireElement(linkInside('mindmap', 'overview'), 'click');
+const horizontalSwipeTouch = { identifier: 32, clientX: 200, clientY: 100 };
+fireElement(firstModeSummary, 'touchstart', { changedTouches: [horizontalSwipeTouch] });
+documentTouch('touchmove', { ...horizontalSwipeTouch, clientX: 110, clientY: 104 });
+documentTouch('touchend', { ...horizontalSwipeTouch, clientX: 110, clientY: 104 });
+fireElement(firstModeSummary, 'click');
+assert(activeSectionIds().join() === 'overview',
+    'a horizontal swipe across a summary glances sideways without opening its mode');
+fireElement(firstModeSummary, 'click');
+assert(activeSectionIds().join() === 'mindmap',
+    'a tap on a summary after the swipe opens its mode');
+fireElement(linkInside('mindmap', 'overview'), 'click');
+const goalSwipeTouch = { identifier: 33, clientX: 200, clientY: 100 };
+fireElement(wipGoalButton, 'touchstart', { changedTouches: [goalSwipeTouch] });
+documentTouch('touchmove', { ...goalSwipeTouch, clientX: 110, clientY: 104 });
+documentTouch('touchend', { ...goalSwipeTouch, clientX: 110, clientY: 104 });
+fireElement(wipGoalButton, 'click', { stopPropagation() {} });
+assert(activeSectionIds().join() === 'overview',
+    'a horizontal swipe starting on a goal in progress glances sideways without opening the planning mindmap');
+fireElement(wipGoalButton, 'click', { stopPropagation() {} });
+assert(activeSectionIds().join() === 'mindmap'
+    && detailName.textContent === wipGoalButton.textContent,
+    'a tap on a goal in progress after the swipe opens it in the planning mindmap');
+fireElement(linkInside('mindmap', 'overview'), 'click');
+const overviewSessionLink = document.querySelector('.dashboardModeSession');
+assert(overviewSessionLink !== null, 'the operational summary lists its recent sessions');
+const sessionSwipeTouch = { identifier: 34, clientX: 200, clientY: 100 };
+fireElement(overviewSessionLink, 'touchstart', { changedTouches: [sessionSwipeTouch] });
+documentTouch('touchmove', { ...sessionSwipeTouch, clientX: 110, clientY: 104 });
+documentTouch('touchend', { ...sessionSwipeTouch, clientX: 110, clientY: 104 });
+const swipedSessionClick = {
+    target: overviewSessionLink,
+    prevented: false,
+    stopped: false,
+    preventDefault() { this.prevented = true; },
+    stopPropagation() { this.stopped = true; },
+};
+fireElement(document.querySelector('.dashboardOverviewModes'), 'click', swipedSessionClick);
+assert(swipedSessionClick.prevented && swipedSessionClick.stopped
+    && activeSectionIds().join() === 'overview',
+    'a horizontal swipe ending on a recent session prevents the click that would leave the overview');
+const tappedSessionClick = {
+    target: overviewSessionLink,
+    prevented: false,
+    stopped: false,
+    preventDefault() { this.prevented = true; },
+    stopPropagation() { this.stopped = true; },
+};
+fireElement(document.querySelector('.dashboardOverviewModes'), 'click', tappedSessionClick);
+assert(!tappedSessionClick.prevented && !tappedSessionClick.stopped,
+    'a tap on a recent session after the swipe reaches the session link');
 console.log(JSON.stringify({
     rootPath: rootCapture.values.path,
     rootOrder: rootCapture.values.order,
@@ -18248,8 +18313,8 @@ const assert = (condition, message) => {
 };
 
 const pageConfirmForms = document.querySelectorAll('.dashboardConfirmForm');
-assert(pageConfirmForms.length === 3,
-    'the two open pull requests and the redeploy render one confirm form each:'
+assert(pageConfirmForms.length === 4,
+    'the open changes, the two open pull requests and the redeploy render one confirm form each:'
         + ' ' + pageConfirmForms.length);
 const formPostingTo = (url) => pageConfirmForms.find((form) => form.getAttribute('action') === url);
 const mergeForm = formPostingTo(HARNESS_MERGE_URL);
@@ -18533,7 +18598,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 agent text,
                 model text,
                 time_created integer NOT NULL,
-                time_updated integer NOT NULL
+                time_updated integer NOT NULL,
+                parent_id text
             );
             CREATE TABLE session_message (
                 id text PRIMARY KEY,
@@ -18542,11 +18608,22 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 seq integer NOT NULL,
                 data text NOT NULL
             );
+            CREATE TABLE session_part (
+                message_id text NOT NULL,
+                session_id text NOT NULL,
+                ordinal integer NOT NULL,
+                type text NOT NULL,
+                call_id text,
+                time_created integer NOT NULL,
+                time_updated integer NOT NULL,
+                data text NOT NULL,
+                PRIMARY KEY (message_id, ordinal)
+            );
             """
         )
         for session_id, (created_ms, updated_ms) in session_times.items():
             connection.execute(
-                "INSERT INTO session_v2 VALUES (?, 'probe', ?, ?, '1', 'coder', ?, ?, ?)",
+                "INSERT INTO session_v2 VALUES (?, 'probe', ?, ?, '1', 'coder', ?, ?, ?, NULL)",
                 (
                     session_id,
                     str(directory),
@@ -18563,7 +18640,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 ),
             )
         connection.execute(
-            "INSERT INTO session_v2 VALUES (?, 'probe', '/home/lucas/other-repo', ?, '1', 'coder', ?, ?, ?)",
+            "INSERT INTO session_v2 VALUES (?, 'probe', '/home/lucas/other-repo', ?, '1', 'coder', ?, ?, ?, NULL)",
             (
                 "ses_otherrepoprobe",
                 "Unrelated other repo session",
@@ -18571,6 +18648,9 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 now_ms - 30 * minute_ms,
                 now_ms - 20 * minute_ms,
             ),
+        )
+        connection.execute(
+            "UPDATE session_v2 SET parent_id = 'ses_dashboardprobe' WHERE id = 'ses_emptyprobe'"
         )
         connection.executemany(
             "INSERT INTO session_message (id, session_id, type, seq, data) VALUES (?, ?, ?, ?, ?)",
@@ -18584,32 +18664,13 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 ("msg_probe_reasoned", "ses_dashboardprobe", "assistant", 2, json.dumps(
                     {
                         "agent": "coder",
-                        "content": [
-                            {
-                                "type": "reasoning",
-                                "text": "Weigh the zoom fix options against the trusted branch in the board styles.",
-                            },
-                            {
-                                "type": "tool",
-                                "name": "shell",
-                                "state": {
-                                    "status": "completed",
-                                    "input": {"command": "cd repo; grep -R zoom var/www/static"},
-                                    "content": [{"type": "text", "text": "zoom rules live in cards.css"}],
-                                },
-                            },
-                        ],
+                        "content": [],
                     }
                 )),
                 ("msg_probe_reply", "ses_dashboardprobe", "assistant", 3, json.dumps(
                     {
                         "agent": "coder",
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": "Trusted cards zoom too now; the fix is in the board styles.",
-                            }
-                        ],
+                        "content": [],
                     }
                 )),
                 ("msg_probe_synthetic", "ses_dashboardprobe", "synthetic", 4, json.dumps(
@@ -18628,13 +18689,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 ("msg_probe_parked", "ses_dashboardprobe", "assistant", 7, json.dumps(
                     {
                         "agent": "coder",
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": "The zoom fix holds. Which probe colour should the"
-                                        " planned goal's pills carry?",
-                            }
-                        ],
+                        "content": [],
                     }
                 )),
                 ("msg_goal_user", "ses_goalprobe", "user", 1, json.dumps(
@@ -18668,6 +18723,110 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                 ("msg_stale_user", "ses_staleprobe", "user", 1, json.dumps(
                     {"text": "Follow up on the unified project tree."}
                 )),
+                ("msg_stale_idle", "ses_staleprobe", "idle", 2, json.dumps(
+                    {"outcome": "failed", "error": {"message": "Probe credit balance is too low."}}
+                )),
+            ],
+        )
+        dashboardprobe_time = session_times["ses_dashboardprobe"][0]
+        connection.executemany(
+            """
+            INSERT INTO session_part
+                (message_id, session_id, ordinal, type, call_id, time_created, time_updated, data)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            [
+                (
+                    "msg_probe_reasoned",
+                    "ses_dashboardprobe",
+                    0,
+                    "reasoning",
+                    None,
+                    dashboardprobe_time,
+                    dashboardprobe_time,
+                    json.dumps(
+                        {
+                            "type": "reasoning",
+                            "text": "Weigh the zoom fix options against the trusted branch in the board styles.",
+                        }
+                    ),
+                ),
+                (
+                    "msg_probe_reasoned",
+                    "ses_dashboardprobe",
+                    1,
+                    "tool",
+                    "probe-shell-call",
+                    dashboardprobe_time,
+                    dashboardprobe_time,
+                    json.dumps(
+                        {
+                            "type": "tool",
+                            "name": "shell",
+                            "state": {
+                                "status": "completed",
+                                "input": {"command": "cd repo; grep -R zoom var/www/static"},
+                                "content": [{"type": "text", "text": "zoom rules live in cards.css"}],
+                            },
+                        }
+                    ),
+                ),
+                (
+                    "msg_probe_reasoned",
+                    "ses_dashboardprobe",
+                    2,
+                    "tool",
+                    "probe-read-call",
+                    dashboardprobe_time,
+                    dashboardprobe_time,
+                    json.dumps(
+                        {
+                            "type": "tool",
+                            "name": "read",
+                            "state": {
+                                "status": "error",
+                                "input": {"path": "cards.css"},
+                                "error": {
+                                    "type": "file.not_found",
+                                    "message": "File not found: cards.css (probe tool error)",
+                                },
+                            },
+                        }
+                    ),
+                ),
+                (
+                    "msg_probe_reply",
+                    "ses_dashboardprobe",
+                    0,
+                    "text",
+                    None,
+                    dashboardprobe_time,
+                    dashboardprobe_time,
+                    json.dumps(
+                        {
+                            "type": "text",
+                            "text": "Trusted cards zoom too now; the fix is in the board styles.",
+                        }
+                    ),
+                ),
+                (
+                    "msg_probe_parked",
+                    "ses_dashboardprobe",
+                    0,
+                    "text",
+                    None,
+                    dashboardprobe_time,
+                    dashboardprobe_time,
+                    json.dumps(
+                        {
+                            "type": "text",
+                            "text": "The zoom fix holds. Which probe colour should the"
+                            " planned goal's pills carry? "
+                            + "Every checked card zooms. " * 200
+                            + "OUTCOME-TAIL-MARKER",
+                        }
+                    ),
+                ),
             ],
         )
         connection.commit()
@@ -18795,6 +18954,39 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         captured_posts = []
         created_prompt_sessions = []
         created_session_infos = []
+        pending_requests = {
+            "form": [
+                {
+                    "id": "frm_probe",
+                    "sessionID": "ses_dashboardprobe",
+                    "title": "Questions",
+                    "fields": [
+                        {
+                            "key": "q0",
+                            "title": "Pill colour",
+                            "description": "Which probe colour do the pills carry?",
+                            "type": "string",
+                            "options": [{"value": "Red", "label": "Red"}, {"value": "Blue", "label": "Blue"}],
+                            "custom": True,
+                        }
+                    ],
+                }
+            ],
+            "permission": [
+                {
+                    "id": "per_probe",
+                    "sessionID": "ses_emptyprobe",
+                    "action": "shell",
+                    "resources": ["git log --probe"],
+                },
+                {
+                    "id": "per_otherrepo",
+                    "sessionID": "ses_otherrepoprobe",
+                    "action": "shell",
+                    "resources": ["git push --other-repo"],
+                },
+            ],
+        }
 
         class _ProbeHandler(BaseHTTPRequestHandler):
             def log_message(self, format, *args):
@@ -18835,6 +19027,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     }
                 elif parsed.path == "/api/experimental/usage/limits":
                     payload = limits_payload
+                elif parsed.path == "/api/permission/request":
+                    payload = {"data": pending_requests["permission"]}
+                elif parsed.path == "/api/form":
+                    payload = {"data": pending_requests["form"]}
                 else:
                     payload = None
                 if payload is None:
@@ -18856,6 +19052,20 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     created_info["agent"] = body.get("agent") or promptprobe_info["agent"]
                     created_info["title"] = body.get("title") or promptprobe_info["title"]
                     created_session_infos.append(created_info)
+                    with closing(sqlite3.connect(Path(scratch) / "opencode.db")) as connection, connection:
+                        connection.execute(
+                            "INSERT OR IGNORE INTO session_v2"
+                            " VALUES (?, 'probe', ?, ?, '1', ?, ?, ?, ?, NULL)",
+                            (
+                                created_info["id"],
+                                str(working_repo),
+                                created_info["title"],
+                                created_info["agent"],
+                                json.dumps(created_info["model"]),
+                                probe_now_ms,
+                                probe_now_ms,
+                            ),
+                        )
                     payload = {"data": created_info}
                 elif (
                     parsed.path == "/api/session/ses_promptprobe/prompt"
@@ -18892,6 +19102,15 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "payload": {"text": body.get("text", "")},
                         }
                     }
+                elif parsed.path.endswith("/reply"):
+                    kind, request_id = parsed.path.split("/")[4:6]
+                    captured_posts.append({"endpoint": kind, "request": request_id, "body": body})
+                    pending_requests[kind] = [
+                        request for request in pending_requests[kind] if request["id"] != request_id
+                    ]
+                    self.send_response(204)
+                    self.end_headers()
+                    return
                 else:
                     payload = None
                 if payload is None:
@@ -19424,8 +19643,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                                     "/scratchpad.md",
                                     "text": "- Parked question: which probe colour should the"
                                     " planned goal's pills carry?",
-                                    "replyHref": dashboard_url
-                                    + "?reply=ses_dashboardprobe#sessions",
+                                    "replyHref": session_history_url + "#sessionReply",
                                     "replyLabel": "Reply to Fix the trusted card hover zoom — it"
                                     " resumes that session",
                                 },
@@ -19620,18 +19838,6 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertIsNone(prompt_view.savedNote)
                         self.assertIsNone(prompt_view.errorNote)
 
-                        reply_open = self.client.get(parked_view.rows[2]["replyHref"])
-                        self.assertEqual(reply_open.status_code, 200)
-                        reply_view = _DashboardPromptForm()
-                        reply_view.feed(reply_open.content.decode())
-                        self.assertEqual(
-                            reply_view.selectedSession,
-                            "ses_dashboardprobe",
-                            "The queue's reply link opens the prompt form with the session that"
-                            " parked the question already chosen, so the reply the user types"
-                            " goes to the session that asked it.",
-                        )
-
                         sent_new = self.client.post(
                             send_prompt_url,
                             {
@@ -19644,9 +19850,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertEqual(sent_new.status_code, 302)
                         self.assertEqual(
                             sent_new["Location"],
-                            dashboard_url + "?prompted=ses_promptprobe#sessions",
-                            "A prompt to a new session lands back on the operational page"
-                            " naming the session the server started for it.",
+                            reverse("MMM:sessionHistory", args=["ses_promptprobe"]) + "?sent=prompt",
+                            "A prompt to a new session lands on that session's own page.",
                         )
                         self.assertEqual(
                             server.capturedPosts[0],
@@ -19671,18 +19876,12 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             },
                             "The new session receives the typed prompt as its text.",
                         )
-                        sent_new_page = self.client.get(sent_new["Location"]).content.decode()
-                        sent_new_view = _DashboardPromptForm()
-                        sent_new_view.feed(sent_new_page)
-                        self.assertEqual(
-                            sent_new_view.savedNote,
-                            "Prompt sent to Probe the titled agent session",
-                            "The confirmation note names the session the prompt reached, under"
-                            " the title the form gave it.",
-                        )
-                        self.assertIsNone(sent_new_view.errorNote)
+                        sent_new_page = self.client.get(sent_new["Location"])
+                        self.assertContains(sent_new_page, "Probe the titled agent session")
+                        self.assertContains(sent_new_page, "Prompt sent")
+                        self.assertContains(sent_new_page, "Running")
                         sent_new_running = _DashboardRunningSessions()
-                        sent_new_running.feed(sent_new_page)
+                        sent_new_running.feed(self.client.get(dashboard_url).content.decode())
                         self.assertIn(
                             "Probe the titled agent session",
                             [row["title"] for row in sent_new_running.rows],
@@ -19698,8 +19897,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertEqual(sent_plain.status_code, 302)
                         self.assertEqual(
                             sent_plain["Location"],
-                            dashboard_url + "?prompted=ses_promptprobe#sessions",
-                            "A prompt that names no agent and no title lands back the same way.",
+                            reverse("MMM:sessionHistory", args=["ses_promptprobe"]) + "?sent=prompt",
+                            "A prompt that names no agent and no title lands the same way.",
                         )
                         self.assertEqual(
                             server.capturedPosts[2],
@@ -19710,15 +19909,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "A prompt that names no agent and no title has the server create"
                             " the session without either, so its own defaults choose.",
                         )
-                        sent_plain_view = _DashboardPromptForm()
-                        sent_plain_view.feed(
-                            self.client.get(sent_plain["Location"]).content.decode()
-                        )
-                        self.assertEqual(
-                            sent_plain_view.savedNote,
-                            "Prompt sent to Probe the dashboard prompt form",
-                            "The confirmation names the session the server titled itself.",
-                        )
+                        with closing(sqlite3.connect(db_path)) as connection, connection:
+                            connection.execute("DELETE FROM session_v2 WHERE id = 'ses_promptprobe'")
 
                         sent_existing = self.client.post(
                             send_prompt_url,
@@ -19730,9 +19922,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertEqual(sent_existing.status_code, 302)
                         self.assertEqual(
                             sent_existing["Location"],
-                            dashboard_url + "?prompted=ses_goalprobe#sessions",
-                            "A prompt to a running session lands back on the operational page"
-                            " naming the session it reached.",
+                            reverse("MMM:sessionHistory", args=["ses_goalprobe"]) + "?sent=prompt",
+                            "A prompt to a running session lands on that session's page.",
                         )
                         self.assertEqual(
                             len([post for post in server.capturedPosts if post["endpoint"] == "create"]),
@@ -19748,17 +19939,6 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             },
                             "The running session receives the typed prompt as its text.",
                         )
-                        sent_existing_view = _DashboardPromptForm()
-                        sent_existing_view.feed(
-                            self.client.get(sent_existing["Location"]).content.decode()
-                        )
-                        self.assertEqual(
-                            sent_existing_view.savedNote,
-                            "Prompt sent to Recolor the roadmap-done-mindmap priority pills",
-                            "The confirmation names the running session the prompt reached.",
-                        )
-                        self.assertIsNone(sent_existing_view.errorNote)
-
                         sent_idle = self.client.post(
                             send_prompt_url,
                             {
@@ -19769,9 +19949,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertEqual(sent_idle.status_code, 302)
                         self.assertEqual(
                             sent_idle["Location"],
-                            dashboard_url + "?prompted=ses_dashboardprobe#sessions",
-                            "A prompt to an idle day-fresh session lands back on the"
-                            " operational page naming the session it reached.",
+                            reverse("MMM:sessionHistory", args=["ses_dashboardprobe"]) + "?sent=prompt",
+                            "A prompt to an idle day-fresh session lands on that session's page.",
                         )
                         self.assertEqual(
                             len([post for post in server.capturedPosts if post["endpoint"] == "create"]),
@@ -19788,18 +19967,6 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "The idle session receives the typed prompt as its text, the"
                             " server resuming it with the reply.",
                         )
-                        sent_idle_view = _DashboardPromptForm()
-                        sent_idle_view.feed(
-                            self.client.get(sent_idle["Location"]).content.decode()
-                        )
-                        self.assertEqual(
-                            sent_idle_view.savedNote,
-                            "Prompt sent to Fix the trusted card hover zoom",
-                            "The confirmation names the idle session the prompt reached, the"
-                            " one its day-fresh listing title shows.",
-                        )
-                        self.assertIsNone(sent_idle_view.errorNote)
-
                         self.assertEqual(
                             self.client.post(
                                 send_prompt_url, {"prompt": "   ", "session": ""}
@@ -20415,7 +20582,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         sessions_view.feed(page)
                         self.assertEqual(
                             sessions_view.headers,
-                            ["Title", "Created", "Updated", "Summary", "History"],
+                            ["Title", "Created", "Updated", "Outcome", "Summary", "History"],
                             "The session listing keeps only concise columns — no session id,"
                             " agent, model, or message count among them.",
                         )
@@ -20468,11 +20635,21 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "Weigh the zoom fix options",
                             "cd repo; grep -R zoom var/www/static",
                             "zoom rules live in cards.css",
+                            "File not found: cards.css (probe tool error)",
                             "The server restarted while you were working.",
                             "The date is now: Sat Nov 28 2026",
                             "SUMMARY-TAIL-MARKER",
+                            "OUTCOME-TAIL-MARKER",
                         ):
                             self.assertNotIn(internal_text, page)
+                        self.assertEqual(
+                            sessions_view.rows[0]["outcome"],
+                            "The first goal's pill carries the hottest hue now.",
+                        )
+                        self.assertTrue(
+                            sessions_view.rows[1]["outcome"].startswith("The zoom fix holds."),
+                            "The listing shows how the session's last answer starts.",
+                        )
                         self.assertIn(
                             (
                                 dashboard_url + "?sessions=all#sessions",
@@ -20500,6 +20677,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             ],
                             "The control widens the listing to every recorded session of the"
                             " repository, newest first.",
+                        )
+                        self.assertEqual(
+                            all_sessions_view.rows[4]["outcome"],
+                            "Failed: Probe credit balance is too low.",
                         )
                         self.assertIn(
                             (dashboard_url + "#sessions", "Show only the last 24 hours"),
@@ -20573,10 +20754,12 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         message_positions = [
                             history_page.find(text)
                             for text in (
+                                "OUTCOME-TAIL-MARKER",
                                 "Fix the hover zoom so trusted cards zoom too.",
                                 "Weigh the zoom fix options",
                                 "cd repo; grep -R zoom var/www/static",
                                 "zoom rules live in cards.css",
+                                "File not found: cards.css (probe tool error)",
                                 "Trusted cards zoom too now; the fix is in the board styles.",
                                 "Continuing after restart",
                                 "The server restarted while you were working.",
@@ -20587,12 +20770,77 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertEqual(
                             message_positions,
                             sorted(message_positions),
-                            "The session history must render every message in message order.",
+                            "The session page leads with the complete last answer, then renders every"
+                            " message in message order.",
                         )
                         self.assertNotIn(-1, message_positions)
-                        history_forms = _DashboardFileForms()
-                        history_forms.feed(history_page)
-                        self.assertEqual(history_forms.forms, {})
+                        self.assertIn("Which probe colour do the pills carry?", history_page)
+                        self.assertIn("git log --probe", history_page)
+                        self.assertNotIn("git push --other-repo", history_page)
+                        reply_url = reverse("MMM:replyToSession", args=["ses_dashboardprobe"])
+                        answer_url = reverse("MMM:answerSessionRequest", args=["ses_dashboardprobe"])
+                        for posted, delivered in (
+                            (
+                                {"request": "frm_probe", "field-q0": "Red", "custom-q0": "Probe purple"},
+                                {
+                                    "endpoint": "form",
+                                    "request": "frm_probe",
+                                    "body": {"answer": {"q0": "Probe purple"}},
+                                },
+                            ),
+                            (
+                                {"request": "per_probe", "decision": "once"},
+                                {
+                                    "endpoint": "permission",
+                                    "request": "per_probe",
+                                    "body": {"decision": "once"},
+                                },
+                            ),
+                        ):
+                            answered = self.client.post(answer_url, posted, follow=True)
+                            self.assertContains(answered, "Answer sent")
+                            self.assertNotContains(answered, posted["request"])
+                            self.assertEqual(server.capturedPosts[-1], delivered)
+                        posts_before = len(server.capturedPosts)
+                        self.assertContains(
+                            self.client.post(answer_url, {"request": "per_otherrepo", "decision": "once"}),
+                            "no longer waiting",
+                            status_code=409,
+                        )
+                        self.assertEqual(
+                            self.client.post(
+                                reverse("MMM:replyToSession", args=["ses_otherrepoprobe"]),
+                                {"prompt": "Probe: another repository."},
+                            ).status_code,
+                            404,
+                        )
+                        self.assertEqual(
+                            len(server.capturedPosts),
+                            posts_before,
+                            "Another repository's session can be neither answered nor prompted.",
+                        )
+                        replied = self.client.post(
+                            reply_url, {"prompt": "Probe: accept the second candidate."}, follow=True
+                        )
+                        self.assertContains(replied, "Prompt sent")
+                        self.assertEqual(
+                            server.capturedPosts[-1],
+                            {
+                                "endpoint": "prompt",
+                                "session": "ses_dashboardprobe",
+                                "body": {"text": "Probe: accept the second candidate."},
+                            },
+                        )
+                        with mock.patch.object(
+                            opencode_server,
+                            "opencode_service_path",
+                            return_value=Path(scratch) / "no-such-service.json",
+                        ):
+                            self.assertContains(
+                                self.client.post(reply_url, {"prompt": "Probe: keep this text."}),
+                                "Probe: keep this text.",
+                                status_code=409,
+                            )
 
                         empty_history = self.client.get(
                             reverse("MMM:sessionHistory", args=["ses_emptyprobe"])
@@ -21759,8 +22007,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         self.assertEqual(started_candidate.status_code, 302)
                         self.assertEqual(
                             started_candidate["Location"],
-                            dashboard_url + "?prompted=ses_promptprobe#sessions",
-                            "A candidate's start prompt lands on the operational page naming"
+                            reverse("MMM:sessionHistory", args=["ses_promptprobe"]) + "?sent=prompt",
+                            "A candidate's start prompt lands on the page of"
                             " the session it started.",
                         )
                         self.assertEqual(
@@ -21789,9 +22037,9 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         )
                         started_page = self.client.get(started_candidate["Location"])
                         self.assertIn(
-                            "Prompt sent to Rule candidate: Probe first candidate",
+                            "Rule candidate: Probe first candidate",
                             started_page.content.decode(),
-                            "The confirmation note names the session the candidate's prompt reached.",
+                            "The page names the session the candidate's prompt reached.",
                         )
                         accepted = self.client.post(
                             candidate_accept_url,
@@ -22652,7 +22900,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     f" {completed.returncode}: {(completed.stderr or '').strip()}"
                 )
 
-        git("init", "--quiet")
+        git("init", "--quiet", "-b", "main")
         git("config", "user.name", "Probe Agent")
         git("config", "user.email", "agent@example.com")
         git("add", ".")
@@ -22708,6 +22956,161 @@ class OrchestrationDashboardEndToEndTests(TestCase):
         script_path.chmod(0o755)
         return script_path
 
+    def test_the_admin_publishes_open_changes_of_both_repositories_and_merges_a_game_pull_request(self):
+        self.client.force_login(_verified_account("paintedpillars", ADMIN_ACCOUNT_EMAIL))
+        dashboard_url = reverse("MMM:dashboard")
+        with tempfile.TemporaryDirectory() as scratch:
+            scratch = Path(scratch)
+
+            def git(cwd, *arguments):
+                return subprocess.run(
+                    ("git", "-c", "user.name=Probe", "-c", "user.email=probe@example.com", *arguments),
+                    cwd=cwd, check=True, capture_output=True, text=True,
+                ).stdout.strip()
+
+            for name in ("working", "game"):
+                git(scratch, "init", "--quiet", "--bare", "-b", "main", f"{name}.git")
+                git(scratch, "clone", "--quiet", f"{name}.git", name)
+                git(scratch / name, "switch", "--quiet", "-C", "main")
+                git(scratch / name, "config", "user.name", "Probe Agent")
+                git(scratch / name, "config", "user.email", "agent@example.com")
+                (scratch / name / "kept.md").write_text("Before\n")
+                (scratch / name / "removed.md").write_text("Removed\n")
+                (scratch / name / ".gitignore").write_text("ignored.txt\n")
+                git(scratch / name, "add", ".")
+                git(scratch / name, "commit", "--quiet", "-m", "Baseline")
+                git(scratch / name, "push", "--quiet", "origin", "main")
+            working, game = scratch / "working", scratch / "game"
+            git(game, "switch", "--quiet", "-c", "agent-branch")
+            git(game, "commit", "--quiet", "--allow-empty", "-m", "Unpushed agent commit")
+
+            def change_files(repo):
+                (repo / "kept.md").write_text("After\n")
+                (repo / "removed.md").unlink(missing_ok=True)
+                (repo / "new file.md").write_text("New\n")
+                (repo / "ignored.txt").write_text("Ignored\n")
+                (repo / ".env").write_text("PROBE=secret\n")
+
+            def files_on(name, branch):
+                return git(scratch / f"{name}.git", "ls-tree", "-r", "--name-only", branch).splitlines()
+
+            def publish(destination, *keys):
+                dom = _BrowserDom(self.client.get(dashboard_url).content.decode()).parse()
+                fields = {
+                    element["attributes"].get("name"): element["attributes"].get("value")
+                    for element, _ in dom.elements()
+                    if element["tag"] == "input"
+                }
+                return self.client.post(
+                    reverse("MMM:publishChanges"),
+                    {
+                        **{f"fingerprint-{key}": fields[f"fingerprint-{key}"] for key in keys},
+                        "repository": keys,
+                        "message": "Probe publish\n\nIts reason.",
+                        **{f"destination-{key}": destination for key in keys},
+                        "confirm": "confirmed",
+                    },
+                    follow=True,
+                )
+
+            gh_log = scratch / "gh.log"
+            fake_gh = scratch / "gh"
+            fake_gh.write_text(
+                "#!/bin/sh\n"
+                f'echo "$(basename "$PWD") $*" >> "{gh_log}"\n'
+                'case "$1 $2" in\n'
+                "'pr list') echo '[]';;\n"
+                f"'pr create') [ -e \"{scratch}/gh-fails\" ] && {{ echo 'probe gh refusal' >&2; exit 1; }};"
+                " echo https://github.com/probe/game/pull/7;;\n"
+                "'pr merge') echo 'local cleanup failed' >&2; exit 1;;\n"
+                "'pr view') echo MERGED;;\n"
+                "esac\n"
+            )
+            fake_gh.chmod(0o755)
+            with override_settings(
+                DASHBOARD_ENABLED=True,
+                WORKING_REPO=working,
+                DASHBOARD_GIT_COMMITS=True,
+                DASHBOARD_GIT_AUTHOR="Probe User <user@example.com>",
+            ), mock.patch.object(open_changes, "game_repo", return_value=game), mock.patch.object(
+                dashboard_data, "gh_executable", return_value=str(fake_gh)
+            ), mock.patch.object(
+                dashboard_data, "opencode_db_path", return_value=scratch / "absent.db"
+            ), mock.patch.object(
+                opencode_server, "opencode_service_path", return_value=scratch / "absent.json"
+            ):
+                change_files(working)
+                change_files(game)
+                (scratch / "gh-fails").touch()
+                refused = publish("pull-request", "game")
+                self.assertContains(refused, "probe gh refusal")
+                self.assertContains(refused, "leave this checkout until it has the merged main", count=1)
+                self.assertContains(refused, "Its reason.", msg_prefix="A failure keeps the typed message.")
+                self.assertEqual(git(game, "status", "--porcelain").count("\n"), 3)
+                self.assertEqual(git(scratch / "game.git", "branch", "--list", "dashboard/*"), "")
+                (scratch / "gh-fails").unlink()
+
+                opened = publish("pull-request", "game")
+                self.assertContains(opened, "https://github.com/probe/game/pull/7")
+                branch = git(scratch / "game.git", "for-each-ref", "--format=%(refname:short)", "refs/heads/dashboard")
+                self.assertEqual(files_on("game", branch), [".gitignore", "kept.md", "new file.md"])
+                self.assertNotIn(
+                    "Unpushed agent commit",
+                    git(scratch / "game.git", "log", "--format=%s", branch),
+                )
+                self.assertEqual(git(game, "symbolic-ref", "--short", "HEAD"), "agent-branch")
+                self.assertEqual(git(game, "status", "--porcelain"), "?? .env")
+                self.assertEqual((game / "kept.md").read_text(), "Before\n")
+
+                git(scratch, "clone", "--quiet", "working.git", "elsewhere")
+                (scratch / "elsewhere" / "elsewhere.md").write_text("Merged on GitHub\n")
+                git(scratch / "elsewhere", "add", ".")
+                git(scratch / "elsewhere", "commit", "--quiet", "-m", "Merged on GitHub")
+                git(scratch / "elsewhere", "push", "--quiet")
+                self.assertContains(publish("pull-request", "working"), "publishes to main only")
+                self.assertContains(publish("main", "working"), "to main on GitHub")
+                self.assertEqual(
+                    files_on("working", "main"), [".gitignore", "elsewhere.md", "kept.md", "new file.md"]
+                )
+                self.assertEqual(
+                    git(scratch / "working.git", "log", "-1", "--format=%an|%cn|%s", "main"),
+                    "Probe Agent|Probe Agent|Probe publish",
+                )
+                self.assertEqual(git(working, "rev-parse", "HEAD"), git(scratch / "working.git", "rev-parse", "main"))
+                self.assertEqual(git(working, "status", "--porcelain"), "?? .env")
+                self.assertEqual((working / "ignored.txt").read_text(), "Ignored\n")
+
+                merged = self.client.post(
+                    reverse("MMM:mergePullRequest"),
+                    {"repository": "game", "number": "7", "confirm": "confirmed"},
+                    follow=True,
+                )
+                self.assertContains(merged, "Merged pull request #7")
+                self.assertIn("game pr merge 7", gh_log.read_text())
+
+                git(working, "switch", "--quiet", "-c", "agent-branch")
+                (working / "kept.md").write_text("Agent version\n")
+                git(working, "commit", "--quiet", "-am", "Unpushed agent commit")
+                (working / "kept.md").write_text("Agent version, edited\n")
+                (working / "new file.md").write_text("Newer\n")
+                partly = publish("main", "working")
+                self.assertContains(partly, "differs from main&#39;s: kept.md.")
+                self.assertEqual(git(working, "status", "--porcelain").splitlines(), ["M kept.md", "?? .env"])
+                self.assertEqual(git(scratch / "working.git", "show", "main:new file.md"), "Newer")
+                self.assertEqual(git(scratch / "working.git", "show", "main:kept.md"), "After")
+                self.assertEqual(
+                    git(scratch / "working.git", "for-each-ref", "--format=%(refname)"), "refs/heads/main"
+                )
+                with mock.patch.object(
+                    dashboard_data, "production_deploy_command", return_value=[sys.executable, "-c", ""]
+                ), mock.patch.object(dashboard_data, "production_directory", return_value=scratch / "production"):
+                    self.assertContains(
+                        self.client.post(
+                            reverse("MMM:deployProduction"), {"confirm": "confirmed"}, follow=True
+                        ),
+                        "Production redeploy started",
+                    )
+
     def test_the_operational_page_leads_with_open_changes_and_merges_a_pull_request(self):
         dashboard_url = reverse("MMM:dashboard")
         merge_pr_url = reverse("MMM:mergePullRequest")
@@ -22743,6 +23146,10 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     dashboard_data,
                     "gh_executable",
                     return_value=str(fake_gh),
+                ), mock.patch.object(
+                    open_changes,
+                    "game_repo",
+                    return_value=Path(scratch) / "absent-game-repo",
                 ):
                     def problems_panel(page_html):
                         problems_dom = _BrowserDom(page_html).parse()
@@ -23034,6 +23441,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                             "Sessions",
                             "Token usage",
                             "Pull requests",
+                            "Production",
                         ],
                         "The parked questions keep their place beneath the running"
                         " sessions, the listing and its token usage follow the prompt row,"
@@ -23184,7 +23592,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                         "The redeploy form submits its own confirmation.",
                     )
 
-                    unconfirmed_merge = self.client.post(merge_pr_url, {"number": "41"})
+                    unconfirmed_merge = self.client.post(merge_pr_url, {"repository": "working", "number": "41"})
                     self.assertEqual(
                         unconfirmed_merge.status_code,
                         400,
@@ -23201,7 +23609,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     )
 
                     malformed_merge = self.client.post(
-                        merge_pr_url, {"number": "41 --admin", "confirm": "confirmed"}
+                        merge_pr_url, {"repository": "working", "number": "41 --admin", "confirm": "confirmed"}
                     )
                     self.assertEqual(
                         malformed_merge.status_code,
@@ -23215,7 +23623,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     )
 
                     merged = self.client.post(
-                        merge_pr_url, {"number": "41", "confirm": "confirmed"}
+                        merge_pr_url, {"repository": "working", "number": "41", "confirm": "confirmed"}
                     )
                     self.assertEqual(merged.status_code, 302)
                     self.assertEqual(
@@ -23238,7 +23646,7 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     )
 
                     rejected_merge = self.client.post(
-                        merge_pr_url, {"number": "43", "confirm": "confirmed"}
+                        merge_pr_url, {"repository": "working", "number": "43", "confirm": "confirmed"}
                     )
                     self.assertEqual(
                         rejected_merge.status_code,
@@ -23845,9 +24253,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     self.assertEqual(asked_all.status_code, 302)
                     self.assertEqual(
                         asked_all["Location"],
-                        dashboard_url + "?prompted=ses_promptprobe#sessions",
-                        "The all-files review lands on the operational page naming the"
-                        " session it started.",
+                        reverse("MMM:sessionHistory", args=["ses_promptprobe"]) + "?sent=prompt",
+                        "The all-files review lands on the page of the session it started.",
                     )
                     self.assertEqual(
                         server.capturedPosts[-2],
@@ -23961,8 +24368,8 @@ class OrchestrationDashboardEndToEndTests(TestCase):
                     self.assertEqual(converted.status_code, 302)
                     self.assertEqual(
                         converted["Location"],
-                        dashboard_url + "?prompted=ses_promptprobe#sessions",
-                        "The convert-to-goal prompt lands on the operational page naming"
+                        reverse("MMM:sessionHistory", args=["ses_promptprobe"]) + "?sent=prompt",
+                        "The convert-to-goal prompt lands on the page of"
                         " the session it started.",
                     )
                     self.assertEqual(
@@ -24282,6 +24689,83 @@ class HostedDashboardCommitEndToEndTests(TestCase):
                 )
                 self.assertEqual(git(remote, "show", f"main:{goal_path}"), "Goal A, back online.")
                 self.assertNotIn("Dashboard edits are not pushed", dashboard_page())
+
+                def save(path, content):
+                    self.client.post(reverse("MMM:saveFile"), {"path": path, "content": content})
+
+                listing_path = "roadmap/description.txt"
+                goal_b_path = "roadmap/goal-a/goal-b/description.txt"
+                git(working_repo, "switch", "--quiet", "-c", "agent-branch")
+                (working_repo / goal_b_path).write_text("Goal B, unmerged agent plan.\n")
+                git(working_repo, "commit", "--quiet", "-am", "Unmerged agent commit")
+                (working_repo / "staged.md").write_text("Staged by an agent\n")
+                git(working_repo, "add", "staged.md")
+                (working_repo / listing_path).write_text("Areas, edited by an agent.\n\n- [ ] goal-a\n")
+                agents_changes = f"M {listing_path}\nA  staged.md"
+                self.assertEqual(git(working_repo, "status", "--porcelain"), agents_changes)
+
+                for content in ("Goal A, off main.", "Goal A, off main again."):
+                    save(goal_path, content + "\n")
+                    self.assertEqual(git(remote, "show", f"main:{goal_path}"), content)
+                    self.assertEqual(remote_head(), f"{user_author}|AuthenticXP|Dashboard: edit {goal_path}")
+                    self.assertEqual(git(working_repo, "status", "--porcelain"), agents_changes)
+                    self.assertNotIn("Dashboard edits are not pushed", dashboard_page())
+                self.assertEqual(git(remote, "for-each-ref", "--format=%(refname)"), "refs/heads/main")
+                self.assertNotIn("agent", git(remote, "log", "--format=%s", "main"))
+                self.assertEqual(git(working_repo, "rev-parse", "main"), git(remote, "rev-parse", "main"))
+
+                self.client.post(reverse("MMM:createGoal"), {"parent": "roadmap/goal-a", "name": "goal-c"})
+                self.assertIn("- [ ] goal-c", git(remote, "show", f"main:{goal_path}"))
+                self.client.post(reverse("MMM:deleteGoals"), {"paths": "roadmap/goal-a/goal-c"})
+                self.assertNotIn("goal-c", git(remote, "ls-tree", "-r", "--name-only", "main"))
+
+                index_lock = working_repo / ".git" / "index.lock"
+                index_lock.touch()
+                save(goal_path, "Goal A, unrecorded.\n")
+                index_lock.unlink()
+                self.assertEqual(git(remote, "show", f"main:{goal_path}"), "Goal A, unrecorded.")
+                self.assertIn("this checkout could not record it", dashboard_page())
+
+                build_commit = main_publishing.commit_tree
+
+                def commit_overtaken_by_an_agent(repo, tree, parent, *arguments):
+                    if parent == git(working_repo, "rev-parse", "HEAD"):
+                        (working_repo / goal_path).write_text("Goal A, committed by an agent.\n")
+                        git(working_repo, "commit", "--quiet", "-m", "Agent overtakes", "--", goal_path)
+                        (working_repo / goal_path).write_text("Goal A, staged by an agent.\n")
+                        git(working_repo, "add", goal_path)
+                    return build_commit(repo, tree, parent, *arguments)
+
+                with mock.patch.object(main_publishing, "commit_tree", commit_overtaken_by_an_agent):
+                    save(goal_path, "Goal A, overtaken.\n")
+                self.assertEqual(git(remote, "show", f"main:{goal_path}"), "Goal A, overtaken.")
+                self.assertIn("this checkout could not record it", dashboard_page())
+                self.assertEqual(git(working_repo, "log", "-1", "--format=%s"), "Agent overtakes")
+                self.assertEqual(git(working_repo, "show", f"HEAD:{goal_path}"), "Goal A, committed by an agent.")
+                self.assertEqual(git(working_repo, "show", f":{goal_path}"), "Goal A, staged by an agent.")
+                self.assertEqual(git(working_repo, "show", ":staged.md"), "Staged by an agent")
+                git(working_repo, "reset", "--quiet", "--soft", "HEAD~1")
+
+                save(goal_path, "Goal A, recorded.\n")
+                self.assertEqual(git(remote, "show", f"main:{goal_path}"), "Goal A, recorded.")
+                self.assertNotIn("this checkout could not record it", dashboard_page())
+
+                pushed = git(remote, "rev-parse", "main")
+                save(goal_b_path, "Goal B, edited on the dashboard.\n")
+                self.assertEqual(git(remote, "rev-parse", "main"), pushed)
+                self.assertEqual(
+                    (working_repo / goal_b_path).read_text(), "Goal B, edited on the dashboard.\n"
+                )
+                self.assertIn(f"{goal_b_path}: the version committed on agent-branch differs", dashboard_page())
+                save(goal_path, "Goal A, after the held edit.\n")
+                self.assertIn(f"{goal_b_path}: the version committed on agent-branch differs", dashboard_page())
+                git(working_repo, "restore", goal_b_path)
+                self.assertNotIn("Dashboard edits are not pushed", dashboard_page())
+
+                git(working_repo, "switch", "--quiet", "main")
+                self.assertEqual((working_repo / goal_path).read_text(), "Goal A, after the held edit.\n")
+                self.assertEqual(git(working_repo, "status", "--porcelain"), agents_changes)
+                self.assertIn("Goal A, after the held edit.", dashboard_page())
 
                 local_head = git(working_repo, "rev-parse", "HEAD")
                 with override_settings(DASHBOARD_GIT_AUTHOR=""):

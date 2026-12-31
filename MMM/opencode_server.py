@@ -48,6 +48,92 @@ def send_prompt(prompt_text, session_id="", agent="", title=""):
     return session_id
 
 
+def session_activity(session_id, family):
+    """Whether the session runs and what it or its subagent sessions wait for; None when the server is unreachable."""
+    location = {"location[directory]": str(working_repo())}
+    try:
+        running = session_id in _request_json("/api/session/active")["data"]
+        permissions = _request_json("/api/permission/request", query=location)["data"]
+        forms = _request_json("/api/form", query=location)["data"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return {
+        "running": running,
+        "requests": [
+            {**request, "kind": kind, "sessionTitle": family[request["sessionID"]]}
+            for kind, requests in (("permission", permissions), ("form", forms))
+            for request in requests
+            if request["sessionID"] in family
+        ],
+    }
+
+
+def answer_request(request, posted):
+    """Raises ValueError when the posted fields do not answer the pending request."""
+    path = (
+        f"/api/session/{quote(request['sessionID'], safe='')}"
+        f"/{request['kind']}/{quote(request['id'], safe='')}"
+    )
+    decision = posted.get("decision", "")
+    if request["kind"] == "form" and decision == "dismiss":
+        _request_json(path, "DELETE")
+    elif request["kind"] == "form":
+        _request_json(
+            f"{path}/reply", "POST", payload={"answer": _form_answer(request["fields"], posted)}
+        )
+    elif decision in ("once", "always", "reject"):
+        payload = {"decision": decision}
+        message = posted.get("message", "").strip()
+        if decision == "reject" and message:
+            payload["message"] = message
+        _request_json(f"{path}/reply", "POST", payload=payload)
+    else:
+        raise ValueError("Choose whether to allow or reject the request.")
+
+
+def refusal_message(refusal):
+    try:
+        return json.loads(refusal.read().decode())["message"]
+    except (ValueError, KeyError, TypeError):
+        return f"HTTP {refusal.code}"
+
+
+def _form_answer(fields, posted):
+    answer = {}
+    for field in fields:
+        key, kind = field["key"], field["type"]
+        asked = all(
+            (answer.get(condition["key"]) == condition["value"]) == (condition["op"] == "eq")
+            for condition in field.get("when") or []
+        )
+        if not asked:
+            continue
+        if field.get("hidden"):
+            if "default" in field:
+                answer[key] = field["default"]
+            continue
+        chosen = [value for value in posted.getlist(f"field-{key}") if value.strip()]
+        typed = posted.get(f"custom-{key}", "").strip()
+        if typed:
+            chosen = chosen + [typed] if kind == "multiselect" else [typed]
+        if not chosen:
+            if field.get("required") or kind == "external":
+                raise ValueError(f"Answer \"{field.get('title') or key}\" first.")
+        elif kind == "multiselect":
+            answer[key] = chosen
+        elif kind in ("boolean", "external"):
+            answer[key] = chosen[0] == "true"
+        elif kind == "integer":
+            answer[key] = int(chosen[0])
+        elif kind == "number":
+            answer[key] = float(chosen[0])
+        else:
+            answer[key] = chosen[0]
+    if not answer:
+        raise ValueError("Answer at least one question first.")
+    return answer
+
+
 def _request_json(path, method="GET", query=None, payload=None):
     service = json.loads(opencode_service_path().read_text())
     url = f"{service['url'].rstrip('/')}{path}"
@@ -61,7 +147,8 @@ def _request_json(path, method="GET", query=None, payload=None):
     request = urllib.request.Request(url, data=data, method=method, headers=headers)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     with opener.open(request, timeout=SERVER_TIMEOUT_SECONDS) as response:
-        return json.loads(response.read().decode())
+        body = response.read().decode()
+    return json.loads(body) if body else None
 
 
 def _running_sessions():

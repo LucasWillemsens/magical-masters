@@ -8,10 +8,20 @@ from django.http import HttpResponseBadRequest, HttpResponseForbidden, HttpRespo
 from django.shortcuts import redirect, render
 from django.urls import reverse
 
-from . import dashboard_data, opencode_server
+from . import dashboard_data, open_changes, opencode_server
 from .account_access import is_admin_account
 
 OVERVIEW_SESSIONS = 4
+
+SESSION_SENT_NOTES = {
+    "prompt": "Prompt sent — this page follows the session as it works.",
+    "answer": "Answer sent — the session continues with it.",
+}
+
+SESSION_PROBLEMS = {
+    "rejected": "The OpenCode server rejected it",
+    "unreachable": "The OpenCode server is unreachable",
+}
 
 
 def dashboard(request):
@@ -44,7 +54,7 @@ def dashboard(request):
     parked_questions = dashboard_data.parked_questions()
     for question in parked_questions:
         question["replyUrl"] = (
-            reverse("MMM:dashboard") + "?reply=" + quote(question["sessionId"]) + "#sessions"
+            reverse("MMM:sessionHistory", args=[question["sessionId"]]) + "#sessionReply"
             if question["sessionId"]
             else ""
         )
@@ -78,6 +88,7 @@ def dashboard(request):
     if prompt_error not in ("unreachable", "rejected"):
         prompt_error = ""
     failure_signals = dashboard_data.failure_signals()
+    repository_changes = open_changes.repository_changes()
     merged_pull_request = request.GET.get("merged", "")
     if not merged_pull_request.isdigit():
         merged_pull_request = ""
@@ -105,8 +116,23 @@ def dashboard(request):
         "sessions": sessions,
         "overviewSessions": sessions[:OVERVIEW_SESSIONS],
         "runningSessions": running_sessions,
-        "openChanges": dashboard_data.open_changes(),
-        "pullRequests": dashboard_data.open_pull_requests(),
+        "repositoryChanges": repository_changes,
+        "changesToPublish": any(
+            changes["available"] and changes["files"] and not changes["problem"]
+            for changes in repository_changes
+        ),
+        "publishingBlocked": open_changes.publishing_blocked(),
+        "publishReport": request.session.pop("publishReport", None),
+        "publishChangesUrl": reverse("MMM:publishChanges"),
+        "pullRequestLists": [
+            {
+                "key": key,
+                "label": repository["label"],
+                "pullRequests": dashboard_data.open_pull_requests(repository["path"]),
+            }
+            for key, repository in open_changes.repositories().items()
+        ],
+        "productionStatus": dashboard_data.production_status(),
         "mergedPullRequest": merged_pull_request,
         "deployedProduction": request.GET.get("deployed", "") == "true",
         "parkedQuestions": parked_questions,
@@ -114,7 +140,6 @@ def dashboard(request):
         "failureSignalsClean": not any(
             group["entries"] or group["unavailable"] for group in failure_signals
         ),
-        "replySessionId": request.GET.get("reply", ""),
         "tokenUsage": server_report["tokenUsage"],
         "usageLimits": server_report["usageLimits"],
         "sessionsShowAll": show_all_sessions,
@@ -226,9 +251,12 @@ def denyCandidate(request):
 
 def _candidates_resolved(saved_path, refused):
     dashboard_url = reverse("MMM:dashboard")
+    if len(refused) == 1:
+        return _deliver_prompt(refused[0]["prompt"], "", "", refused[0]["title"])
     for candidate in refused:
-        outcome = _sent_prompt_query(candidate["prompt"], "", "", candidate["title"])
+        sent_session_id, problem = _sent_prompt(candidate["prompt"], "", "", candidate["title"])
     if refused:
+        outcome = f"promptError={problem}" if problem else f"prompted={quote(sent_session_id)}"
         return redirect(f"{dashboard_url}?{outcome}#sessions")
     saved_query = f"?saved={quote(saved_path)}" if saved_path else ""
     return redirect(f"{dashboard_url}{saved_query}#memory")
@@ -386,19 +414,62 @@ def askCritic(request):
 
 
 def _deliver_prompt(prompt_text, session_id="", agent="", title=""):
-    sent = _sent_prompt_query(prompt_text, session_id, agent, title)
-    return redirect(f"{reverse('MMM:dashboard')}?{sent}#sessions")
+    sent_session_id, problem = _sent_prompt(prompt_text, session_id, agent, title)
+    if problem:
+        return redirect(f"{reverse('MMM:dashboard')}?promptError={problem}#sessions")
+    return redirect(reverse("MMM:sessionHistory", args=[sent_session_id]) + "?sent=prompt")
 
 
-def _sent_prompt_query(prompt_text, session_id="", agent="", title=""):
-    """The query naming the session the prompt reached, or the error that stopped it."""
+def _sent_prompt(prompt_text, session_id="", agent="", title=""):
+    """The session the prompt reached and the problem that stopped it, one of them empty."""
+    if session_id and not dashboard_data.session_family(session_id):
+        return "", "rejected"
     try:
-        sent_session_id = opencode_server.send_prompt(prompt_text, session_id, agent, title)
+        return opencode_server.send_prompt(prompt_text, session_id, agent, title), ""
     except urllib.error.HTTPError:
-        return "promptError=rejected"
+        return "", "rejected"
     except (OSError, ValueError, KeyError, TypeError):
-        return "promptError=unreachable"
-    return f"prompted={quote(sent_session_id)}"
+        return "", "unreachable"
+
+
+def publishChanges(request):
+    blocked = _dashboard_gate(request)
+    if blocked:
+        return blocked
+    if request.method != "POST":
+        return redirect(reverse("MMM:dashboard"))
+    message = request.POST.get("message", "").replace("\r\n", "\n").strip()
+    repositories = open_changes.repositories()
+    keys = [key for key in repositories if key in request.POST.getlist("repository")]
+    destinations = {key: request.POST.get(f"destination-{key}", "") for key in repositories}
+    problem = ""
+    if request.POST.get("confirm") != "confirmed":
+        problem = "Confirm first — nothing was committed."
+    elif not message:
+        problem = "Write a commit message — nothing was committed."
+    elif not keys:
+        problem = "Choose at least one repository — nothing was committed."
+    elif any(destinations[key] not in ("main", "pull-request") for key in keys):
+        problem = "Choose main or a pull request — nothing was committed."
+    results = [{"label": "Open changes", "problem": problem}] if problem else []
+    for key in [] if problem else keys:
+        result = {"label": repositories[key]["label"], "problem": ""}
+        try:
+            result.update(
+                open_changes.publish(
+                    key, request.POST.get(f"fingerprint-{key}", ""), message, destinations[key]
+                )
+            )
+        except ValueError as error:
+            result["problem"] = f"Not published; every change is still in the checkout. {error}"
+        results.append(result)
+    failed = any(result["problem"] for result in results)
+    request.session["publishReport"] = {
+        "results": results,
+        "message": message if failed else "",
+        "gameDestination": destinations["game"] if failed else "",
+    }
+    return redirect(reverse("MMM:dashboard") + "#sessions")
 
 
 def mergePullRequest(request):
@@ -411,8 +482,13 @@ def mergePullRequest(request):
         return HttpResponseBadRequest(
             "Confirm the merge first — merging cannot be undone."
         )
+    repository = open_changes.repositories().get(request.POST.get("repository", ""))
+    if repository is None:
+        return HttpResponseBadRequest("The merge names no repository of this dashboard.")
     try:
-        merged_number = dashboard_data.merge_pull_request(request.POST.get("number", ""))
+        merged_number = dashboard_data.merge_pull_request(
+            repository["path"], request.POST.get("number", "")
+        )
     except ValueError as error:
         return HttpResponseBadRequest(str(error))
     return redirect(f"{reverse('MMM:dashboard')}?merged={merged_number}#sessions")
@@ -440,6 +516,72 @@ def sessionHistory(request, session_id):
     blocked = _dashboard_gate(request)
     if blocked:
         return blocked
+    return _session_page(
+        request, session_id, note=SESSION_SENT_NOTES.get(request.GET.get("sent", ""), "")
+    )
+
+
+def replyToSession(request, session_id):
+    blocked = _dashboard_gate(request)
+    if blocked:
+        return blocked
+    session_url = reverse("MMM:sessionHistory", args=[session_id])
+    if request.method != "POST":
+        return redirect(session_url)
+    reply_text = request.POST.get("prompt", "").strip()
+    if not reply_text:
+        return _session_page(request, session_id, error="The reply is empty.", status=400)
+    _, problem = _sent_prompt(reply_text, session_id)
+    if problem:
+        return _session_page(
+            request,
+            session_id,
+            error=f"{SESSION_PROBLEMS[problem]} — the reply was not sent.",
+            draft=reply_text,
+            status=409,
+        )
+    return redirect(session_url + "?sent=prompt")
+
+
+def answerSessionRequest(request, session_id):
+    blocked = _dashboard_gate(request)
+    if blocked:
+        return blocked
+    session_url = reverse("MMM:sessionHistory", args=[session_id])
+    if request.method != "POST":
+        return redirect(session_url)
+    activity = opencode_server.session_activity(
+        session_id, dashboard_data.session_family(session_id)
+    )
+    pending = next(
+        (
+            pending
+            for pending in (activity or {"requests": []})["requests"]
+            if pending["id"] == request.POST.get("request", "")
+        ),
+        None,
+    )
+    if activity is None:
+        problem = f"{SESSION_PROBLEMS['unreachable']} — the answer was not sent."
+    elif pending is None:
+        problem = "This request is no longer waiting for an answer."
+    else:
+        try:
+            opencode_server.answer_request(pending, request.POST)
+            return redirect(session_url + "?sent=answer")
+        except urllib.error.HTTPError as refusal:
+            problem = (
+                f"{SESSION_PROBLEMS['rejected']} — the answer was not sent."
+                f" {opencode_server.refusal_message(refusal)}"
+            )
+        except ValueError as error:
+            problem = str(error)
+        except OSError:
+            problem = f"{SESSION_PROBLEMS['unreachable']} — the answer was not sent."
+    return _session_page(request, session_id, error=problem, status=409)
+
+
+def _session_page(request, session_id, note="", error="", draft="", status=200):
     history = dashboard_data.session_history(session_id)
     if history is None:
         return HttpResponseNotFound(
@@ -448,7 +590,20 @@ def sessionHistory(request, session_id):
     return render(
         request,
         "MMM/dashboard_session.jinja2",
-        {"session": history["session"], "sessionMessages": history["messages"]},
+        {
+            "session": history["session"],
+            "outcome": history["outcome"],
+            "sessionMessages": history["messages"],
+            "activity": opencode_server.session_activity(
+                session_id, dashboard_data.session_family(session_id)
+            ),
+            "note": note,
+            "error": error,
+            "draft": draft,
+            "replyUrl": reverse("MMM:replyToSession", args=[session_id]),
+            "answerUrl": reverse("MMM:answerSessionRequest", args=[session_id]),
+        },
+        status=status,
     )
 
 
